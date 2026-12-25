@@ -262,9 +262,10 @@ service cloud.firestore {
 
     function isValidOwnerVault(d) {
       return d.keys().hasAll(['vaultId', 'cardCode', 'destinationUrl', 'updatedAt'])
-        && d.keys().hasOnly(['vaultId', 'cardCode', 'productTypeName', 'permanentUrl', 'destinationUrl', 'destinationType', 'recoveryEmailMasked', 'history', 'profiles', 'activeProfileId', 'activatedAt', 'lastDestinationUpdateAt', 'updatedAt'])
+        && d.keys().hasOnly(['vaultId', 'cardCode', 'ownerEmail', 'productTypeName', 'permanentUrl', 'destinationUrl', 'destinationType', 'recoveryEmailMasked', 'history', 'profiles', 'activeProfileId', 'activatedAt', 'lastDestinationUpdateAt', 'updatedAt'])
         && isValidHash(d.vaultId)
         && isValidCardCode(d.cardCode)
+        && isValidOptionalString(d, 'ownerEmail', 254)
         && isValidOptionalString(d, 'productTypeName', 120)
         && isValidOptionalString(d, 'permanentUrl', 512)
         && isValidRedirectUrl(d.destinationUrl)
@@ -278,12 +279,22 @@ service cloud.firestore {
         && d.updatedAt is string && d.updatedAt.size() <= 40;
     }
 
+    function isValidOwnerEmailKey(d) {
+      return d.keys().hasAll(['emailKey', 'cardEntries', 'updatedAt'])
+        && d.keys().hasOnly(['emailKey', 'cardEntries', 'lastActionId', 'updatedAt'])
+        && isValidHash(d.emailKey)
+        && d.cardEntries is list && d.cardEntries.size() <= 50
+        && (d.cardEntries.size() == 0 || d.cardEntries[0] is map)
+        && isValidOptionalString(d, 'lastActionId', 128)
+        && d.updatedAt is string && d.updatedAt.size() <= 40;
+    }
+
     function isValidOwnerCommand(d) {
       return d.keys().hasAll(['actionId', 'cardCode', 'actionType', 'createdAt'])
         && d.keys().hasOnly(['actionId', 'cardCode', 'actionType', 'keyHash', 'authProof', 'newCredentialHash', 'newDestinationUrl', 'createdAt', 'expiresAt'])
         && isValidId(d.actionId)
         && isValidCardCode(d.cardCode)
-        && d.actionType in ['activate', 'update_destination', 'change_password', 'update_profile']
+        && d.actionType in ['activate', 'update_destination', 'change_password', 'update_profile', 'link_email_key']
         && (!('keyHash' in d) || isValidHash(d.keyHash))
         && (!('authProof' in d) || isValidHash(d.authProof))
         && (!('newCredentialHash' in d) || isValidHash(d.newCredentialHash))
@@ -661,12 +672,30 @@ service cloud.firestore {
           && get(/databases/$(database)/documents/activation_locks/$(incoming().keyHash)).data.keyStatus == 'unused'
         ) ||
         (
-          incoming().actionType in ['update_destination', 'change_password', 'update_profile']
+          incoming().actionType in ['update_destination', 'change_password', 'update_profile', 'link_email_key']
           && 'authProof' in incoming()
           && exists(/databases/$(database)/documents/card_auth_proofs/$(incoming().cardCode))
           && get(/databases/$(database)/documents/card_auth_proofs/$(incoming().cardCode)).data.credentialHash == incoming().authProof
         )
       );
+    }
+
+    match /owner_email_keys/{emailKey} {
+      // Keyed by unguessable 256-bit PBKDF2-SHA256(normalizedEmail, password) hash — zero public listing/enumeration
+      allow get: if isValidHash(emailKey);
+      allow list: if isAdmin();
+      allow create, update: if isValidHash(emailKey)
+        && isValidOwnerEmailKey(incoming())
+        && incoming().emailKey == emailKey
+        && (
+          isAdmin() ||
+          (
+            'lastActionId' in incoming()
+            && existsAfter(/databases/$(database)/documents/owner_commands/$(incoming().lastActionId))
+            && getAfter(/databases/$(database)/documents/owner_commands/$(incoming().lastActionId)).data.actionType in ['activate', 'change_password', 'link_email_key']
+          )
+        );
+      allow delete: if isValidHash(emailKey) && isAdmin();
     }
 
     match /owner_vaults/{vaultId} {

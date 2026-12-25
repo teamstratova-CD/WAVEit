@@ -3,15 +3,14 @@ import { Link, useNavigate, useParams } from 'react-router-dom';
 import { Eye, EyeOff, Lock } from 'lucide-react';
 import { PublicLayout } from '../components/PublicLayout';
 import { useAuth } from '../components/AuthContext';
-import { loginCardOwner } from '../services/waveitApi';
-import { normalizeCardCode } from '../utils/codes';
+import { loginOwnerByEmail } from '../services/waveitApi';
 
 export function ManageLoginPage() {
   const { cardId } = useParams<{ cardId?: string }>();
   const navigate = useNavigate();
-  const { setOwnerSession } = useAuth();
+  const { setOwnerAuthSession } = useAuth();
 
-  const [code, setCode] = useState(cardId ? normalizeCardCode(cardId) : '');
+  const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [showPwd, setShowPwd] = useState(false);
   const [submitting, setSubmitting] = useState(false);
@@ -22,20 +21,20 @@ export function ManageLoginPage() {
     setError('');
     setSubmitting(true);
     try {
-      const res = await loginCardOwner(code, password);
-      if (!res.success || !res.credentialHash || !res.vault || !res.redirect) {
-        setError(res.error || 'Invalid Product ID or password.');
+      const res = await loginOwnerByEmail(email, password, cardId);
+      if (!res.success || !res.ownerEmail || !res.emailKey || !res.cards?.length) {
+        setError('Invalid email or password.');
         return;
       }
-      setOwnerSession({
-        cardCode: normalizeCardCode(code),
-        credentialHash: res.credentialHash,
-        vault: res.vault,
-        redirect: res.redirect,
+      setOwnerAuthSession({
+        ownerEmail: res.ownerEmail,
+        emailKey: res.emailKey,
+        cards: res.cards,
+        activeCardCode: cardId ? cardId.trim().toUpperCase() : undefined,
       });
       navigate('/customer/dashboard');
     } catch {
-      setError('Unable to sign in right now. Please try again.');
+      setError('Invalid email or password.');
     } finally {
       setSubmitting(false);
     }
@@ -53,27 +52,31 @@ export function ManageLoginPage() {
             Manage your product
           </h1>
           <p className="text-sm text-slate-600 mb-6">
-            Enter your Product ID and management password to update your destination URL and view
-            activity.
+            Sign in with the email address and management password you created when activating your
+            WAVEit card.
           </p>
 
           <form onSubmit={handleLogin} className="space-y-4">
             <div>
               <label
-                htmlFor="manage-card-id"
+                htmlFor="manage-email"
                 className="block text-sm font-medium text-slate-700 mb-1.5"
               >
-                Product ID
+                Email address
               </label>
               <input
-                id="manage-card-id"
-                type="text"
+                id="manage-email"
+                type="email"
+                autoComplete="email"
                 required
-                value={code}
-                onChange={(e) => setCode(e.target.value)}
-                placeholder="WV8K4M2X"
-                className="w-full px-3.5 py-2.5 rounded-lg border border-slate-300 font-mono text-sm uppercase tracking-wider text-slate-900 outline-none focus:border-[#2563EB] focus:ring-2 focus:ring-[#2563EB]/20"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                placeholder="you@example.com"
+                className="w-full px-3.5 py-2.5 rounded-lg border border-slate-300 text-sm text-slate-900 outline-none focus:border-[#2563EB] focus:ring-2 focus:ring-[#2563EB]/20"
               />
+              <p className="mt-1.5 text-xs text-slate-500">
+                Use the email address registered during card activation.
+              </p>
             </div>
 
             <div>
@@ -87,6 +90,7 @@ export function ManageLoginPage() {
                 <input
                   id="manage-password"
                   type={showPwd ? 'text' : 'password'}
+                  autoComplete="current-password"
                   required
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}

@@ -229,6 +229,7 @@ export interface PublicProfile {
 export interface OwnerVault {
   vaultId: string;
   cardCode: string;
+  ownerEmail?: string;
   productTypeName?: string;
   permanentUrl?: string;
   destinationUrl: string;
@@ -243,6 +244,18 @@ export interface OwnerVault {
   activeProfileId?: string;
   activatedAt?: string;
   lastDestinationUpdateAt?: string;
+  updatedAt: string;
+}
+
+export interface OwnerEmailKeyEntry {
+  cardCode: string;
+  credentialHash: string;
+}
+
+export interface OwnerEmailKeyRecord {
+  emailKey: string;
+  cardEntries: OwnerEmailKeyEntry[];
+  lastActionId?: string;
   updatedAt: string;
 }
 

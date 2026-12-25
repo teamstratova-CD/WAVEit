@@ -32,6 +32,8 @@ import type {
   GeneratedKeyPair,
   MergedProduct,
   NfcStatus,
+  OwnerEmailKeyEntry,
+  OwnerEmailKeyRecord,
   OwnerVault,
   PlatformSettings,
   ProductType,
@@ -51,7 +53,9 @@ import {
 } from '../utils/codes';
 import {
   deriveOwnerCredentialHash,
+  deriveOwnerEmailKey,
   hashActivationKey,
+  normalizeOwnerEmail,
   validatePasswordStrength,
 } from '../utils/crypto';
 import { detectDestinationType, validateDestinationUrl } from '../utils/urlValidator';
@@ -396,7 +400,7 @@ export async function completeCardActivation(params: {
     phone: string;
   };
   recoveryEmail?: string;
-}): Promise<{ success: boolean; vault?: OwnerVault; credentialHash?: string; error?: string }> {
+}): Promise<{ success: boolean; vault?: OwnerVault; credentialHash?: string; ownerEmail?: string; emailKey?: string; error?: string }> {
   const code = normalizeCardCode(params.cardCode);
   const regCheck = validateCustomerRegistration(params.customerDetails);
   if (!regCheck.valid || !regCheck.normalized) {
@@ -415,7 +419,9 @@ export async function completeCardActivation(params: {
     return { success: false, error: pwdCheck.error };
   }
 
+  const normalizedEmail = normalizeOwnerEmail(customerInfo.email);
   const credentialHash = await deriveOwnerCredentialHash(code, params.password);
+  const emailKey = await deriveOwnerEmailKey(normalizedEmail, params.password);
   const actionId = generateActionId('actv');
   const now = new Date().toISOString();
   const destType = params.destinationType || detectDestinationType(urlCheck.normalizedUrl);
@@ -432,11 +438,13 @@ export async function completeCardActivation(params: {
       const proofRef = doc(db, 'card_auth_proofs', code);
       const cmdRef = doc(db, 'owner_commands', actionId);
       const vaultRef = doc(db, 'owner_vaults', credentialHash);
+      const emailKeyRef = doc(db, 'owner_email_keys', emailKey);
       const historyRef = doc(db, 'destination_history', generateActionId('dh'));
       const auditRef = doc(db, 'audit_logs', generateActionId('log'));
 
       const cardSnap = await tx.get(cardRef);
       const lockSnap = await tx.get(lockRef);
+      const emailKeySnap = await tx.get(emailKeyRef);
 
       if (!cardSnap.exists()) throw new Error('Product not found.');
       const card = cardSnap.data() as PublicRedirect;
@@ -532,6 +540,7 @@ export async function completeCardActivation(params: {
       resultVault = {
         vaultId: credentialHash,
         cardCode: code,
+        ownerEmail: normalizedEmail,
         productTypeName: card.productTypeName,
         permanentUrl: card.permanentUrl,
         destinationUrl: urlCheck.normalizedUrl,
@@ -549,6 +558,20 @@ export async function completeCardActivation(params: {
         updatedAt: now,
       };
       tx.set(vaultRef, resultVault);
+
+      const existingEntries: OwnerEmailKeyEntry[] = emailKeySnap.exists()
+        ? ((emailKeySnap.data() as OwnerEmailKeyRecord).cardEntries || [])
+        : [];
+      const mergedEntries: OwnerEmailKeyEntry[] = [
+        ...existingEntries.filter((e) => e.cardCode !== code),
+        { cardCode: code, credentialHash },
+      ].slice(-50);
+      tx.set(emailKeyRef, {
+        emailKey,
+        cardEntries: mergedEntries,
+        lastActionId: actionId,
+        updatedAt: now,
+      } satisfies OwnerEmailKeyRecord);
 
       tx.set(historyRef, {
         cardCode: code,
@@ -571,7 +594,7 @@ export async function completeCardActivation(params: {
       });
     });
 
-    return { success: true, vault: resultVault, credentialHash };
+    return { success: true, vault: resultVault, credentialHash, ownerEmail: normalizedEmail, emailKey };
   } catch (error) {
     const msg = error instanceof Error ? error.message : 'Activation failed. Please try again.';
     if (msg.includes('Missing or insufficient permissions')) {
@@ -583,35 +606,136 @@ export async function completeCardActivation(params: {
 
 // ---- Customer Management Portal ----
 
-export async function loginCardOwner(
-  cardCode: string,
-  password: string
-): Promise<{ success: boolean; credentialHash?: string; vault?: OwnerVault; redirect?: PublicRedirect; error?: string }> {
-  const code = normalizeCardCode(cardCode);
-  if (!code || !password) {
-    return { success: false, error: 'Please enter both your Product ID and management password.' };
-  }
-  const redirect = await getPublicRedirect(code);
-  if (!redirect) {
-    return { success: false, error: 'Invalid Product ID or password.' };
-  }
-  if (redirect.cardStatus === 'unactivated') {
-    return { success: false, error: 'This product has not been activated yet. Use your activation key to get started.' };
+export async function loginOwnerByEmail(
+  email: string,
+  password: string,
+  legacyCardCode?: string
+): Promise<{
+  success: boolean;
+  ownerEmail?: string;
+  emailKey?: string;
+  cards?: Array<{
+    cardCode: string;
+    credentialHash: string;
+    vault: OwnerVault;
+    redirect: PublicRedirect;
+  }>;
+  error?: string;
+}> {
+  const genericError = 'Invalid email or password.';
+  const normalizedEmail = normalizeOwnerEmail(email);
+  if (!normalizedEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(normalizedEmail) || !password) {
+    return { success: false, error: genericError };
   }
 
-  const credentialHash = await deriveOwnerCredentialHash(code, password);
+  const emailKey = await deriveOwnerEmailKey(normalizedEmail, password);
+  const loadedCards: Array<{
+    cardCode: string;
+    credentialHash: string;
+    vault: OwnerVault;
+    redirect: PublicRedirect;
+  }> = [];
+
   try {
-    const vaultSnap = await getDoc(doc(db, 'owner_vaults', credentialHash));
-    if (!vaultSnap.exists()) {
-      return { success: false, error: 'Invalid Product ID or password.' };
+    const keySnap = await getDoc(doc(db, 'owner_email_keys', emailKey));
+    if (keySnap.exists()) {
+      const record = keySnap.data() as OwnerEmailKeyRecord;
+      const entries = (record.cardEntries || []).slice(0, 50);
+
+      const results = await Promise.all(
+        entries.map(async (entry) => {
+          const code = normalizeCardCode(entry.cardCode);
+          if (!code || !entry.credentialHash) return null;
+          const [vaultSnap, redirectSnap] = await Promise.all([
+            getDoc(doc(db, 'owner_vaults', entry.credentialHash)).catch(() => null),
+            getDoc(doc(db, 'public_redirects', code)).catch(() => null),
+          ]);
+          if (!vaultSnap?.exists() || !redirectSnap?.exists()) return null;
+          const vault = vaultSnap.data() as OwnerVault;
+          const redirect = redirectSnap.data() as PublicRedirect;
+          if (vault.cardCode !== code || redirect.cardStatus === 'unactivated') return null;
+          return { cardCode: code, credentialHash: entry.credentialHash, vault, redirect };
+        })
+      );
+
+      for (const item of results) {
+        if (item) loadedCards.push(item);
+      }
     }
-    const vault = vaultSnap.data() as OwnerVault;
-    if (vault.cardCode !== code) {
-      return { success: false, error: 'Invalid Product ID or password.' };
+
+    // Seamless backward-compat bridge for cards activated before email index existed
+    // when the owner opens their saved /manage/:cardId link.
+    if (loadedCards.length === 0 && legacyCardCode) {
+      const legacyCode = normalizeCardCode(legacyCardCode);
+      if (legacyCode) {
+        const legacyHash = await deriveOwnerCredentialHash(legacyCode, password);
+        const [vaultSnap, redirectSnap] = await Promise.all([
+          getDoc(doc(db, 'owner_vaults', legacyHash)).catch(() => null),
+          getDoc(doc(db, 'public_redirects', legacyCode)).catch(() => null),
+        ]);
+        if (vaultSnap?.exists() && redirectSnap?.exists()) {
+          const vault = vaultSnap.data() as OwnerVault;
+          const redirect = redirectSnap.data() as PublicRedirect;
+          const emailMatches =
+            !vault.ownerEmail || normalizeOwnerEmail(vault.ownerEmail) === normalizedEmail;
+          if (vault.cardCode === legacyCode && redirect.cardStatus !== 'unactivated' && emailMatches) {
+            // Silently link into owner_email_keys so future plain /manage logins work automatically
+            const actionId = generateActionId('lnk');
+            const now = new Date().toISOString();
+            await runTransaction(db, async (tx) => {
+              const emailKeyRef = doc(db, 'owner_email_keys', emailKey);
+              const cmdRef = doc(db, 'owner_commands', actionId);
+              const vRef = doc(db, 'owner_vaults', legacyHash);
+              const existingKeySnap = await tx.get(emailKeyRef);
+              const prevEntries: OwnerEmailKeyEntry[] = existingKeySnap.exists()
+                ? ((existingKeySnap.data() as OwnerEmailKeyRecord).cardEntries || [])
+                : [];
+              const merged: OwnerEmailKeyEntry[] = [
+                ...prevEntries.filter((e) => e.cardCode !== legacyCode),
+                { cardCode: legacyCode, credentialHash: legacyHash },
+              ].slice(-50);
+              tx.set(cmdRef, {
+                actionId,
+                cardCode: legacyCode,
+                actionType: 'link_email_key',
+                authProof: legacyHash,
+                createdAt: now,
+                expiresAt: buildCommandExpiresAt(),
+              });
+              tx.set(emailKeyRef, {
+                emailKey,
+                cardEntries: merged,
+                lastActionId: actionId,
+                updatedAt: now,
+              } satisfies OwnerEmailKeyRecord);
+              if (!vault.ownerEmail) {
+                tx.update(vRef, { ownerEmail: normalizedEmail, updatedAt: now });
+              }
+            }).catch(() => {});
+
+            loadedCards.push({
+              cardCode: legacyCode,
+              credentialHash: legacyHash,
+              vault: vault.ownerEmail ? vault : { ...vault, ownerEmail: normalizedEmail },
+              redirect,
+            });
+          }
+        }
+      }
     }
-    return { success: true, credentialHash, vault, redirect };
-  } catch (error) {
-    handleFirestoreError(error, OperationType.GET, `owner_vaults/${credentialHash}`);
+
+    if (loadedCards.length === 0) {
+      return { success: false, error: genericError };
+    }
+
+    return {
+      success: true,
+      ownerEmail: normalizedEmail,
+      emailKey,
+      cards: loadedCards,
+    };
+  } catch {
+    return { success: false, error: genericError };
   }
 }
 
@@ -917,7 +1041,15 @@ export async function changeOwnerPassword(params: {
   cardCode: string;
   currentCredentialHash: string;
   newPassword: string;
-}): Promise<{ success: boolean; newCredentialHash?: string; vault?: OwnerVault; error?: string }> {
+  ownerEmail?: string | null;
+  currentEmailKey?: string | null;
+}): Promise<{
+  success: boolean;
+  newCredentialHash?: string;
+  newEmailKey?: string;
+  vault?: OwnerVault;
+  error?: string;
+}> {
   const code = normalizeCardCode(params.cardCode);
   const pwdCheck = validatePasswordStrength(params.newPassword);
   if (!pwdCheck.valid) return { success: false, error: pwdCheck.error };
@@ -926,6 +1058,11 @@ export async function changeOwnerPassword(params: {
   if (newCredentialHash === params.currentCredentialHash) {
     return { success: false, error: 'New password must be different from your current password.' };
   }
+
+  const normalizedEmail = params.ownerEmail ? normalizeOwnerEmail(params.ownerEmail) : '';
+  const newEmailKey = normalizedEmail
+    ? await deriveOwnerEmailKey(normalizedEmail, params.newPassword)
+    : undefined;
 
   const actionId = generateActionId('pwd');
   const now = new Date().toISOString();
@@ -939,9 +1076,22 @@ export async function changeOwnerPassword(params: {
       const cmdRef = doc(db, 'owner_commands', actionId);
       const auditRef = doc(db, 'audit_logs', generateActionId('log'));
 
+      const oldEmailKeyRef = params.currentEmailKey
+        ? doc(db, 'owner_email_keys', params.currentEmailKey)
+        : null;
+      const newEmailKeyRef = newEmailKey ? doc(db, 'owner_email_keys', newEmailKey) : null;
+
+      // All reads before writes
       const oldVaultSnap = await tx.get(oldVaultRef);
+      const oldEmailKeySnap = oldEmailKeyRef ? await tx.get(oldEmailKeyRef) : null;
+      const newEmailKeySnap =
+        newEmailKeyRef && newEmailKeyRef.path !== oldEmailKeyRef?.path
+          ? await tx.get(newEmailKeyRef)
+          : oldEmailKeySnap;
+
       if (!oldVaultSnap.exists()) throw new Error('Session expired. Please sign in again.');
       const oldVault = oldVaultSnap.data() as OwnerVault;
+      const effectiveEmail = normalizedEmail || oldVault.ownerEmail || '';
 
       tx.set(cmdRef, {
         actionId,
@@ -962,10 +1112,38 @@ export async function changeOwnerPassword(params: {
       nextVault = {
         ...oldVault,
         vaultId: newCredentialHash,
+        ...(effectiveEmail ? { ownerEmail: effectiveEmail } : {}),
         updatedAt: now,
       };
       tx.set(newVaultRef, nextVault);
       tx.delete(oldVaultRef);
+
+      if (oldEmailKeyRef && oldEmailKeySnap?.exists()) {
+        const prev = (oldEmailKeySnap.data() as OwnerEmailKeyRecord).cardEntries || [];
+        const withoutCard = prev.filter((e) => e.cardCode !== code);
+        tx.set(oldEmailKeyRef, {
+          emailKey: params.currentEmailKey!,
+          cardEntries: withoutCard,
+          lastActionId: actionId,
+          updatedAt: now,
+        } satisfies OwnerEmailKeyRecord);
+      }
+
+      if (newEmailKeyRef && newEmailKey) {
+        const baseEntries = newEmailKeySnap?.exists()
+          ? ((newEmailKeySnap.data() as OwnerEmailKeyRecord).cardEntries || [])
+          : [];
+        const nextEntries: OwnerEmailKeyEntry[] = [
+          ...baseEntries.filter((e) => e.cardCode !== code),
+          { cardCode: code, credentialHash: newCredentialHash },
+        ].slice(-50);
+        tx.set(newEmailKeyRef, {
+          emailKey: newEmailKey,
+          cardEntries: nextEntries,
+          lastActionId: actionId,
+          updatedAt: now,
+        } satisfies OwnerEmailKeyRecord);
+      }
 
       tx.set(auditRef, {
         actorType: 'owner',
@@ -978,7 +1156,7 @@ export async function changeOwnerPassword(params: {
       });
     });
 
-    return { success: true, newCredentialHash, vault: nextVault };
+    return { success: true, newCredentialHash, newEmailKey, vault: nextVault };
   } catch (error) {
     const msg = error instanceof Error ? error.message : 'Unable to update password.';
     return { success: false, error: msg };

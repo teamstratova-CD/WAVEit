@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Link, Navigate, useNavigate } from 'react-router-dom';
 import { ExternalLink, LogOut } from 'lucide-react';
 import { BrandMark } from '../components/BrandMark';
@@ -17,7 +17,7 @@ export function CustomerShell({
   activeTab: 'dashboard' | 'profiles' | 'destination' | 'analytics' | 'security';
   children: React.ReactNode;
 }) {
-  const { ownerSession, setOwnerSession } = useAuth();
+  const { ownerSession, ownerCards, switchOwnerCard, signOutOwner } = useAuth();
   const navigate = useNavigate();
 
   if (!ownerSession) {
@@ -25,7 +25,7 @@ export function CustomerShell({
   }
 
   const handleLogout = () => {
-    setOwnerSession(null);
+    signOutOwner();
     navigate('/manage');
   };
 
@@ -44,9 +44,9 @@ export function CustomerShell({
   return (
     <div className="min-h-screen bg-[#F8FAFC] text-[#0F172A]">
       <header className="bg-white border-b border-slate-200">
-        <div className="max-w-[960px] mx-auto px-6 h-16 flex items-center justify-between gap-6">
-          <div className="flex items-center gap-6">
-            <Link to="/customer/dashboard">
+        <div className="max-w-[960px] mx-auto px-6 h-16 flex items-center justify-between gap-4">
+          <div className="flex items-center gap-6 min-w-0">
+            <Link to="/customer/dashboard" className="shrink-0">
               <BrandMark />
             </Link>
             <nav className="hidden sm:flex items-center gap-5 text-sm font-medium">
@@ -66,14 +66,41 @@ export function CustomerShell({
             </nav>
           </div>
 
-          <button
-            type="button"
-            onClick={handleLogout}
-            className="inline-flex items-center gap-1.5 text-sm font-medium text-slate-600 hover:text-slate-900 cursor-pointer whitespace-nowrap"
-          >
-            <LogOut className="w-4 h-4" aria-hidden="true" />
-            Logout
-          </button>
+          <div className="flex items-center gap-3 shrink-0">
+            {ownerCards.length > 1 && (
+              <select
+                aria-label="Switch active product"
+                value={ownerSession.cardCode}
+                onChange={(e) => {
+                  const nextCode = e.target.value;
+                  switchOwnerCard(nextCode);
+                  const nextCard = ownerCards.find((c) => c.cardCode === nextCode);
+                  if (
+                    activeTab === 'profiles' &&
+                    nextCard &&
+                    !isDigitalBusinessCard({ productTypeName: nextCard.redirect.productTypeName })
+                  ) {
+                    navigate('/customer/dashboard');
+                  }
+                }}
+                className="max-w-[190px] sm:max-w-[230px] px-2.5 py-1.5 rounded-lg border border-slate-300 bg-slate-50 text-xs font-medium text-slate-800 outline-none focus:border-[#2563EB] focus:ring-2 focus:ring-[#2563EB]/20 cursor-pointer"
+              >
+                {ownerCards.map((c) => (
+                  <option key={c.cardCode} value={c.cardCode}>
+                    {c.cardCode} · {c.redirect.productTypeName}
+                  </option>
+                ))}
+              </select>
+            )}
+            <button
+              type="button"
+              onClick={handleLogout}
+              className="inline-flex items-center gap-1.5 text-sm font-medium text-slate-600 hover:text-slate-900 cursor-pointer whitespace-nowrap"
+            >
+              <LogOut className="w-4 h-4" aria-hidden="true" />
+              Logout
+            </button>
+          </div>
         </div>
         <div className="sm:hidden flex items-center gap-4 px-6 pb-3 overflow-x-auto text-sm font-medium">
           {tabs.map((t) => (
@@ -235,12 +262,18 @@ export function CustomerDashboardPage() {
 }
 
 export function CustomerDestinationPage() {
-  const { ownerSession, setOwnerSession } = useAuth();
+  const { ownerSession, updateActiveOwnerCard } = useAuth();
   const { notify } = useToast();
   const [newUrl, setNewUrl] = useState(ownerSession?.redirect.destinationUrl || '');
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
+
+  useEffect(() => {
+    setNewUrl(ownerSession?.redirect.destinationUrl || '');
+    setError('');
+    setConfirmOpen(false);
+  }, [ownerSession?.cardCode, ownerSession?.redirect.destinationUrl]);
 
   if (!ownerSession) return <Navigate to="/manage" replace />;
 
@@ -271,7 +304,7 @@ export function CustomerDestinationPage() {
         setConfirmOpen(false);
         return;
       }
-      setOwnerSession({
+      updateActiveOwnerCard({
         ...ownerSession,
         vault: res.vault,
         redirect: res.redirect,
@@ -409,7 +442,7 @@ export function CustomerAnalyticsPage() {
 }
 
 export function CustomerSecurityPage() {
-  const { ownerSession, setOwnerSession } = useAuth();
+  const { ownerSession, ownerCards, ownerEmail, ownerEmailKey, updateActiveOwnerCard } = useAuth();
   const { notify } = useToast();
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
@@ -431,19 +464,29 @@ export function CustomerSecurityPage() {
         cardCode: ownerSession.cardCode,
         currentCredentialHash: ownerSession.credentialHash,
         newPassword,
+        ownerEmail: ownerEmail || ownerSession.vault.ownerEmail || null,
+        currentEmailKey: ownerEmailKey,
       });
       if (!res.success || !res.newCredentialHash || !res.vault) {
         setError(res.error || 'Could not change password.');
         return;
       }
-      setOwnerSession({
-        ...ownerSession,
-        credentialHash: res.newCredentialHash,
-        vault: res.vault,
-      });
+      updateActiveOwnerCard(
+        {
+          ...ownerSession,
+          credentialHash: res.newCredentialHash,
+          vault: res.vault,
+        },
+        ownerCards.length <= 1 ? res.newEmailKey : undefined
+      );
       setNewPassword('');
       setConfirmPassword('');
-      notify('Management password updated.', 'success');
+      notify(
+        ownerCards.length > 1
+          ? `Management password updated for ${ownerSession.cardCode}. Update your other products if you want them grouped under the same login.`
+          : 'Management password updated.',
+        'success'
+      );
     } catch {
       setError('Unable to update password right now.');
     } finally {

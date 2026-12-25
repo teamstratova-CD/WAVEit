@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Navigate } from 'react-router-dom';
 import {
   ArrowDown,
@@ -36,7 +36,7 @@ function makeLinkId(): string {
 }
 
 export function CustomerProfilesPage() {
-  const { ownerSession, setOwnerSession } = useAuth();
+  const { ownerSession, updateActiveOwnerCard } = useAuth();
   const { notify } = useToast();
 
   const initialProfiles = useMemo<DigitalProfile[]>(() => {
@@ -80,6 +80,20 @@ export function CustomerProfilesPage() {
   const [error, setError] = useState('');
   const [deleteTarget, setDeleteTarget] = useState<DigitalProfile | null>(null);
 
+  useEffect(() => {
+    if (!ownerSession) return;
+    setProfiles(initialProfiles);
+    setLiveProfileId(
+      ownerSession.vault.activeProfileId ||
+        ownerSession.redirect.activeProfileId ||
+        initialProfiles[0]?.id ||
+        ''
+    );
+    setSelectedId(ownerSession.vault.activeProfileId || initialProfiles[0]?.id || '');
+    setError('');
+    setDeleteTarget(null);
+  }, [ownerSession?.cardCode, initialProfiles]);
+
   if (!ownerSession) {
     return <Navigate to="/manage" replace />;
   }
@@ -122,7 +136,7 @@ export function CustomerProfilesPage() {
       }
       setProfiles(res.vault.profiles || nextProfiles);
       setLiveProfileId(res.vault.activeProfileId || nextLiveId);
-      setOwnerSession({
+      updateActiveOwnerCard({
         ...ownerSession,
         vault: res.vault,
         redirect: res.redirect,

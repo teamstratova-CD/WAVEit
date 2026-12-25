@@ -56,6 +56,44 @@ export async function deriveOwnerCredentialHash(
   return bytesToHex(new Uint8Array(derivedBits));
 }
 
+export function normalizeOwnerEmail(email: string): string {
+  return email.trim().toLowerCase();
+}
+
+/**
+ * Derives a deterministic 256-bit PBKDF2-SHA256 secret lookup key from a normalized
+ * owner email + management password. Used as the Firestore document ID for
+ * owner_email_keys/{emailKey} so emails can never be enumerated without the password.
+ */
+export async function deriveOwnerEmailKey(
+  email: string,
+  password: string,
+  iterations = 100000
+): Promise<string> {
+  const encoder = new TextEncoder();
+  const normalizedEmail = normalizeOwnerEmail(email);
+  const keyMaterial = await globalThis.crypto.subtle.importKey(
+    'raw',
+    encoder.encode(password),
+    'PBKDF2',
+    false,
+    ['deriveBits']
+  );
+
+  const derivedBits = await globalThis.crypto.subtle.deriveBits(
+    {
+      name: 'PBKDF2',
+      salt: encoder.encode(`waveit-owner-email-v1:${normalizedEmail}`),
+      iterations,
+      hash: 'SHA-256',
+    },
+    keyMaterial,
+    256
+  );
+
+  return bytesToHex(new Uint8Array(derivedBits));
+}
+
 export function validatePasswordStrength(password: string): { valid: boolean; error?: string } {
   if (password.length < 8) {
     return { valid: false, error: 'Management password must be at least 8 characters long.' };

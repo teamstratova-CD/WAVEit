@@ -10,7 +10,13 @@ import {
   getKeyHint,
   maskEmail,
 } from './codes';
-import { hashActivationKey, deriveOwnerCredentialHash, validatePasswordStrength } from './crypto';
+import {
+  hashActivationKey,
+  deriveOwnerCredentialHash,
+  normalizeOwnerEmail,
+  deriveOwnerEmailKey,
+  validatePasswordStrength,
+} from './crypto';
 import { canTransitionStatus, calculateActivationRate } from './statusLifecycle';
 import { sanitizeCsvCell, buildCsvContent } from './csvExport';
 import {
@@ -133,6 +139,18 @@ test('crypto hashing binds activation keys to card codes and derives strong pass
   assert.equal(validatePasswordStrength('short1').valid, false);
   assert.equal(validatePasswordStrength('onlyletters').valid, false);
   assert.equal(validatePasswordStrength('StrongPass2026').valid, true);
+});
+
+test('owner email key derivation normalizes email case and produces deterministic unique 64-hex hashes', async () => {
+  assert.equal(normalizeOwnerEmail('  Alex.Sharma@Example.COM  '), 'alex.sharma@example.com');
+  const k1 = await deriveOwnerEmailKey('Owner@Example.com', 'SecretPass9', 1000);
+  const k2 = await deriveOwnerEmailKey('  owner@example.com ', 'SecretPass9', 1000);
+  const kWrongPass = await deriveOwnerEmailKey('owner@example.com', 'OtherPass9', 1000);
+  const kOtherEmail = await deriveOwnerEmailKey('other@example.com', 'SecretPass9', 1000);
+  assert.match(k1, /^[a-f0-9]{64}$/);
+  assert.equal(k1, k2);
+  assert.notEqual(k1, kWrongPass);
+  assert.notEqual(k1, kOtherEmail);
 });
 
 test('status lifecycle enforces allowed transitions and safe activation rate math', () => {

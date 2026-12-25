@@ -36,6 +36,18 @@ interface AuthContextValue {
   clearAdminAuthError: () => void;
   ownerSession: OwnerSession | null;
   setOwnerSession: (session: OwnerSession | null) => void;
+  ownerCards: OwnerSession[];
+  ownerEmail: string | null;
+  ownerEmailKey: string | null;
+  setOwnerAuthSession: (params: {
+    ownerEmail: string;
+    emailKey: string;
+    cards: OwnerSession[];
+    activeCardCode?: string;
+  }) => void;
+  switchOwnerCard: (cardCode: string) => void;
+  updateActiveOwnerCard: (session: OwnerSession, nextEmailKey?: string) => void;
+  signOutOwner: () => void;
   activationDraft: ActivationDraft | null;
   setActivationDraft: (draft: ActivationDraft | null) => void;
   activationResult: { cardCode: string; destinationUrl: string; permanentUrl: string } | null;
@@ -53,7 +65,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [isAuthorizedAdmin, setIsAuthorizedAdmin] = useState(false);
   const [adminAuthError, setAdminAuthError] = useState<string | null>(null);
 
-  const [ownerSession, setOwnerSession] = useState<OwnerSession | null>(null);
+  const [ownerSession, setOwnerSessionState] = useState<OwnerSession | null>(null);
+  const [ownerCards, setOwnerCards] = useState<OwnerSession[]>([]);
+  const [ownerEmail, setOwnerEmail] = useState<string | null>(null);
+  const [ownerEmailKey, setOwnerEmailKey] = useState<string | null>(null);
+
   const [activationDraft, setActivationDraft] = useState<ActivationDraft | null>(null);
   const [activationResult, setActivationResult] = useState<{
     cardCode: string;
@@ -105,6 +121,81 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     setAdminAuthError(null);
   }, []);
 
+  const setOwnerSession = useCallback((session: OwnerSession | null) => {
+    setOwnerSessionState(session);
+    if (!session) {
+      setOwnerCards([]);
+      setOwnerEmail(null);
+      setOwnerEmailKey(null);
+      return;
+    }
+    setOwnerCards((prev) => {
+      if (prev.length === 0) return [session];
+      const idx = prev.findIndex((c) => c.cardCode === session.cardCode);
+      if (idx === -1) return [...prev, session];
+      const next = [...prev];
+      next[idx] = session;
+      return next;
+    });
+  }, []);
+
+  const setOwnerAuthSession = useCallback(
+    (params: {
+      ownerEmail: string;
+      emailKey: string;
+      cards: OwnerSession[];
+      activeCardCode?: string;
+    }) => {
+      setOwnerEmail(params.ownerEmail);
+      setOwnerEmailKey(params.emailKey);
+      setOwnerCards(params.cards);
+      const selected =
+        (params.activeCardCode
+          ? params.cards.find((c) => c.cardCode === params.activeCardCode)
+          : undefined) ||
+        params.cards[0] ||
+        null;
+      setOwnerSessionState(selected);
+    },
+    []
+  );
+
+  const switchOwnerCard = useCallback(
+    (cardCode: string) => {
+      setOwnerCards((prev) => {
+        const match = prev.find((c) => c.cardCode === cardCode);
+        if (match) setOwnerSessionState(match);
+        return prev;
+      });
+    },
+    []
+  );
+
+  const updateActiveOwnerCard = useCallback(
+    (session: OwnerSession, nextEmailKey?: string) => {
+      setOwnerSessionState(session);
+      setOwnerCards((prev) => {
+        if (prev.length === 0) return [session];
+        const idx = prev.findIndex((c) => c.cardCode === session.cardCode);
+        if (idx === -1) return [...prev, session];
+        const next = [...prev];
+        next[idx] = session;
+        return next;
+      });
+      if (nextEmailKey) {
+        setOwnerEmailKey(nextEmailKey);
+      }
+    },
+    []
+  );
+
+  const signOutOwner = useCallback(() => {
+    setOwnerSessionState(null);
+    setOwnerCards([]);
+    setOwnerEmail(null);
+    setOwnerEmailKey(null);
+  }, []);
+
   return (
     <AuthContext.Provider
       value={{
@@ -117,6 +208,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         clearAdminAuthError,
         ownerSession,
         setOwnerSession,
+        ownerCards,
+        ownerEmail,
+        ownerEmailKey,
+        setOwnerAuthSession,
+        switchOwnerCard,
+        updateActiveOwnerCard,
+        signOutOwner,
         activationDraft,
         setActivationDraft,
         activationResult,

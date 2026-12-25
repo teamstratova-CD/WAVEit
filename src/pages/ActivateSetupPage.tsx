@@ -24,7 +24,7 @@ const DESTINATION_TYPES = [
 export function ActivateSetupPage() {
   const { cardId } = useParams<{ cardId: string }>();
   const navigate = useNavigate();
-  const { activationDraft, setActivationDraft, setActivationResult, setOwnerSession } = useAuth();
+  const { activationDraft, setActivationDraft, setActivationResult, setOwnerAuthSession } = useAuth();
   const code = normalizeCardCode(cardId || '');
 
   const [destinationUrl, setDestinationUrl] = useState('');
@@ -124,13 +124,13 @@ export function ActivateSetupPage() {
         destinationUrl: res.vault.destinationUrl,
         permanentUrl: activationDraft.permanentUrl,
       });
-      setOwnerSession({
+      const newCardSession = {
         cardCode: code,
         credentialHash: res.credentialHash,
         vault: res.vault,
         redirect: {
           cardCode: code,
-          cardStatus: 'active',
+          cardStatus: 'active' as const,
           destinationUrl: res.vault.destinationUrl,
           destinationType: res.vault.destinationType,
           productTypeName: activationDraft.productTypeName,
@@ -140,6 +140,12 @@ export function ActivateSetupPage() {
           lastDestinationUpdateAt: res.vault.lastDestinationUpdateAt,
           updatedAt: res.vault.updatedAt,
         },
+      };
+      setOwnerAuthSession({
+        ownerEmail: res.ownerEmail || customerDetails.email.trim().toLowerCase(),
+        emailKey: res.emailKey || '',
+        cards: [newCardSession],
+        activeCardCode: code,
       });
       setActivationDraft(null);
       navigate(`/activate/${code}/success`, { replace: true });
