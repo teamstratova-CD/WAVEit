@@ -1,0 +1,2006 @@
+
+# WAVEit — Dynamic QR & NFC Smart Product Management Platform
+
+## 1. Project overview
+
+Build a complete, production-ready, full-stack web application called **WAVEit**.
+
+WAVEit is a dynamic QR code and NFC smart product management platform that allows a business to manufacture, distribute, activate, manage, and sell smart products without permanently assigning their destination URLs during manufacturing.
+
+Every physical product must have a unique permanent QR code and can optionally have an NFC chip programmed with the same permanent URL.
+
+Customers must be able to change their destination URLs without changing the printed QR code or reprogramming the NFC chip.
+
+**Brand name:** WAVEit
+
+**Tagline:** One Tap. Endless Possibilities.
+
+The platform should support:
+
+- Google Review cards
+- NFC smart cards
+- Digital business cards
+- NFC keychains
+- Instagram cards
+- WhatsApp cards
+- Facebook cards
+- Restaurant menu cards
+- Acrylic table stands
+- Website redirect cards
+- Custom QR and NFC products
+
+Do not build only a UI demonstration. Build a fully functional application with a real database, backend, authentication, authorization, persistent storage, and working redirects.
+
+Do not use hardcoded sample data as a substitute for working functionality.
+
+---
+
+# 2. Core business model
+
+WAVEit manufactures physical products containing unique QR codes and optionally NFC chips.
+
+The administrator generates QR codes in batches before manufacturing the physical products.
+
+Each QR code is associated with:
+
+- A unique public card ID
+- A permanent redirect URL
+- A private activation key
+- A batch ID
+- A product type
+- An activation status
+- A destination URL
+- Customer ownership information
+- Creation and activation timestamps
+
+Initially, the QR code is unactivated and has no destination URL.
+
+The administrator prints the QR code on a physical product and optionally programs the NFC chip with the permanent WAVEit URL.
+
+The physical product is then sold to a customer along with its private activation key.
+
+The customer scans the QR code, enters the activation key, sets a destination URL, and completes activation.
+
+All subsequent public scans redirect to the saved destination URL.
+
+The customer can later change the destination URL using a secure management page.
+
+The permanent QR code must never change when the destination URL is updated.
+
+---
+
+# 3. Technology stack
+
+Use a modern, maintainable technology stack.
+
+Preferred stack:
+
+- Next.js with App Router
+- TypeScript
+- React
+- Tailwind CSS
+- shadcn/ui components
+- Supabase PostgreSQL database
+- Supabase Auth for administrator authentication
+- Secure server-side authentication for individual card owners
+- Supabase Storage where necessary
+- QR code generation using a reliable QR code library
+- Server-side API routes
+- Vercel-compatible deployment
+- GitHub-compatible source code
+
+Alternative hosting platforms may be supported if the application remains portable.
+
+Do not make the application dependent on proprietary AI website-builder storage.
+
+All source code, database migrations, configuration instructions, and deployment instructions must be exportable.
+
+Use environment variables for secrets.
+
+Never expose database service-role keys or private credentials in frontend code.
+
+---
+
+# 4. User roles
+
+Implement three separate access levels.
+
+## A. Administrator
+
+The administrator has complete authorized control over the platform.
+
+Administrator capabilities include:
+
+- Create batches
+- Generate QR codes
+- Generate activation keys
+- View all products
+- View all customers
+- View product activation status
+- Assign product categories
+- Update destination URLs
+- Suspend products
+- Reactivate products
+- Reset customer access
+- Replace activation keys
+- Download QR codes
+- Export batch information
+- View scan analytics
+- Manage platform settings
+- Manage domain configuration
+- Review audit logs
+
+Administrator access must require secure authentication.
+
+## B. Product owner
+
+The product owner is the customer who purchased and activated a physical WAVEit product.
+
+Product owners can:
+
+- Activate their product
+- Set their initial destination URL
+- Create a management password
+- Log in using their card ID and password
+- Update their destination URL
+- View their own card information
+- View their own scan analytics
+- Change their password
+- Request password recovery through a supported secure process
+
+Product owners must never have access to another customer's card.
+
+A customer should not be required to create a conventional email-based account just to activate a product.
+
+## C. Public visitor
+
+A public visitor is anyone who scans an activated QR code or taps an activated NFC product.
+
+Public visitors:
+
+- Do not need an account
+- Do not need a password
+- Do not need to install an application
+- Are redirected directly to the destination URL
+- Cannot modify the destination URL
+- Cannot access owner information
+- Cannot view activation keys
+
+---
+
+# 5. Permanent dynamic QR architecture
+
+Every product must receive a unique permanent public URL.
+
+Example:
+
+https://yourdomain.com/c/WV8K4M2X
+
+Here:
+
+- yourdomain.com is the configured WAVEit redirect domain.
+- /c/ is the public redirect route.
+- WV8K4M2X is the unique public card ID.
+
+The actual domain must be configurable.
+
+Do not assume WAVEit owns any specific domain.
+
+The QR code must contain only the permanent WAVEit URL.
+
+Do not encode the customer's destination URL directly into the QR code.
+
+Do not encode the activation key or management password into the public QR code.
+
+The backend must resolve the card ID to its current destination URL.
+
+Example:
+
+Permanent URL:
+
+https://yourdomain.com/c/WV8K4M2X
+
+Initial destination:
+
+https://instagram.com/example
+
+Updated destination:
+
+https://example.com
+
+The printed QR code remains exactly the same in both cases.
+
+Use temporary HTTP redirects such as HTTP 302 or 307.
+
+Do not use permanently cached HTTP 301 redirects because the destination may change later.
+
+Configure appropriate no-cache headers so destination updates become effective immediately.
+
+---
+
+# 6. Complete public scanning logic
+
+Whenever a visitor opens /c/[cardId], the backend must look up the card.
+
+## Case 1: Card does not exist
+
+Display a professional error page.
+
+Message:
+
+"This WAVEit product could not be found."
+
+Provide a support contact option.
+
+Do not reveal internal database information.
+
+## Case 2: Card exists but is unactivated
+
+Display the activation page.
+
+The customer must enter the private activation key provided with their physical product.
+
+## Case 3: Card is activated
+
+Retrieve the latest destination URL from the database.
+
+Record the scan event without unnecessarily delaying the redirect.
+
+Immediately redirect the visitor to the destination URL.
+
+Do not display an intermediate promotional page.
+
+Do not display a login screen.
+
+Do not display an activation screen.
+
+## Case 4: Card is suspended
+
+Display:
+
+"This WAVEit product is temporarily unavailable."
+
+Provide support contact information.
+
+Do not redirect to the destination.
+
+## Case 5: Card is retired or archived
+
+Display an appropriate unavailable-product page.
+
+Never silently reassign its public ID to another product.
+
+## Case 6: Database or server failure
+
+Display a clean temporary-error page with a retry option.
+
+Do not show stack traces, secrets, SQL errors, or raw technical information.
+
+---
+
+# 7. Customer activation flow
+
+This is one of the most important parts of the application.
+
+Keep the process extremely simple.
+
+## Step 1: Customer scans the product
+
+The customer scans the QR code using their phone camera or taps the NFC chip.
+
+The permanent WAVEit URL opens.
+
+If the card is unactivated, the activation page appears.
+
+## Step 2: Activation key verification
+
+Display:
+
+- WAVEit logo
+- Welcome message
+- Product activation heading
+- Activation key input
+- Activate button
+- Help link
+
+Suggested heading:
+
+"Activate your WAVEit product"
+
+Suggested description:
+
+"Enter the activation key provided with your product to get started."
+
+The activation key must be verified securely on the backend.
+
+Incorrect activation keys must produce a clear error.
+
+Apply rate limiting to prevent brute-force attempts.
+
+## Step 3: Destination URL setup
+
+After the activation key is verified, directly open the destination URL setup page.
+
+Do not unnecessarily redirect the customer to a registration page.
+
+Display:
+
+- Destination URL input
+- Optional destination type
+- URL preview
+- Management password field
+- Confirm password field
+- Optional recovery email
+- Save and Activate button
+
+The main focus of the page must be the destination URL.
+
+Customers should be able to paste:
+
+- Google Review links
+- Instagram profile links
+- WhatsApp links
+- Facebook links
+- Restaurant menu links
+- Personal websites
+- Business websites
+- Other valid HTTPS or HTTP URLs
+
+The customer must create a management password during setup so they can update their URL later.
+
+An optional recovery email may be added, but it must be verified before being used for password recovery.
+
+## Step 4: Save and activate
+
+When the customer clicks Save and Activate:
+
+- Validate the destination URL.
+- Validate the password.
+- Verify the temporary activation authorization.
+- Save the destination URL.
+- Store the management password securely as a hash.
+- Mark the activation key as consumed.
+- Change the card status to active.
+- Record the activation timestamp.
+- Create an audit event.
+- Complete all critical updates atomically.
+
+Prevent two people from activating the same product simultaneously.
+
+Do not mark the card as active until the required information is successfully saved.
+
+## Step 5: Activation success
+
+Display:
+
+"Your WAVEit product is ready!"
+
+Show:
+
+- Product ID
+- Destination URL
+- Test Destination button
+- Manage My Product button
+- Copy Management Link button
+
+Explain:
+
+"Your QR code and NFC product will now open your saved destination whenever someone scans or taps it."
+
+Every future public scan must redirect directly to the saved destination.
+
+---
+
+# 8. Activation key system
+
+Each product must have its own unique activation key.
+
+Example format:
+
+WAVE-7K9M-X4P2-8R6T
+
+Requirements:
+
+- Generate keys using a cryptographically secure random generator.
+- Use sufficient randomness to prevent guessing.
+- Avoid easily confused characters where practical.
+- Never generate activation keys using sequential numbers.
+- Activation keys must be independent of public card IDs.
+- Each activation key must belong to exactly one product.
+- Activation keys must be single-use.
+- Store activation key hashes rather than plaintext wherever possible.
+- Never expose activation keys through public APIs.
+- Never include activation keys in QR codes.
+- Never include activation keys in public URLs.
+- Allow administrator-controlled key replacement.
+- Invalidate previous keys when replacement keys are issued.
+
+Activation keys should be available in a secure one-time batch export when generated.
+
+If an administrator loses an activation key, provide a replacement mechanism rather than requiring the original plaintext key to be recoverable.
+
+Activation key exports must be treated as sensitive documents.
+
+---
+
+# 9. Customer management portal
+
+Create a separate management portal.
+
+Suggested route:
+
+/manage
+
+The customer enters:
+
+- Card ID
+- Management password
+
+Alternatively, provide a direct management link:
+
+/manage/[cardId]
+
+In this case, the card ID is already populated.
+
+The password must still be required.
+
+After successful authentication, show the customer's product dashboard.
+
+## Customer dashboard
+
+Display:
+
+- WAVEit logo
+- Product ID
+- Product type
+- Activation status
+- Current destination URL
+- Activation date
+- Total scans
+- Recent scan activity
+- Last destination update
+
+Provide:
+
+- Edit Destination
+- Test Destination
+- Download Public QR
+- Copy Public URL
+- Change Password
+- Logout
+
+## Updating a destination URL
+
+When a customer selects Edit Destination:
+
+- Show the current URL.
+- Allow the customer to paste a new URL.
+- Validate the URL.
+- Display a confirmation.
+- Save the new destination.
+- Record the previous and new destination in authorized audit history.
+- Update the last-modified timestamp.
+
+The printed QR code and programmed NFC chip must remain unchanged.
+
+The new destination must take effect on subsequent scans.
+
+## Password recovery
+
+If a verified recovery email exists, allow a secure, expiring, single-use recovery link.
+
+If no verified recovery email exists, direct the customer to WAVEit support.
+
+Administrator-assisted recovery must require an appropriate ownership-verification process.
+
+Do not allow anyone to reset a password using only a public card ID.
+
+---
+
+# 10. Administrator authentication
+
+Create a dedicated administrator login page.
+
+Route:
+
+/admin/login
+
+Include:
+
+- WAVEit branding
+- Email input
+- Password input
+- Show or hide password
+- Forgot password
+- Secure login button
+
+Use Supabase Auth or an equivalent secure authentication provider.
+
+Administrator accounts must be explicitly authorized.
+
+Public users must not be able to register themselves as administrators.
+
+Do not hardcode an administrator password into source code.
+
+Protect every administrator route and API on the server.
+
+Provide secure session handling and logout.
+
+Support administrator multi-factor authentication where practical.
+
+---
+
+# 11. Administrator dashboard
+
+Create a professional dashboard at:
+
+/admin
+
+The dashboard should contain a responsive sidebar and top navigation.
+
+Sidebar sections:
+
+1. Overview
+2. Batches
+3. All Products
+4. Activation Keys
+5. Customers
+6. Analytics
+7. Product Types
+8. Domain Settings
+9. Audit Logs
+10. Settings
+11. Logout
+
+## Overview statistics
+
+Display real database-backed statistics:
+
+- Total products generated
+- Total batches
+- Activated products
+- Unactivated products
+- Suspended products
+- Retired products
+- Total scans
+- Scans today
+- Scans this month
+- Activation rate
+
+Activation rate:
+
+Activated products divided by total eligible generated products, multiplied by 100.
+
+Handle zero-product cases correctly.
+
+## Dashboard charts
+
+Include:
+
+- Daily scan activity
+- Weekly scan activity
+- Monthly scan activity
+- Product activation trend
+- Product type distribution
+- Batch activation performance
+
+All charts must use actual stored data.
+
+## Recent activity
+
+Display:
+
+- Recently generated batches
+- Recently activated products
+- Recent destination updates
+- Recently suspended products
+- Recent administrator actions
+
+---
+
+# 12. Batch generation system
+
+Create a complete batch management module.
+
+Route:
+
+/admin/batches
+
+## Create new batch
+
+The administrator can enter:
+
+- Batch name
+- Product type
+- Number of products
+- Optional public ID prefix
+- Manufacturing reference
+- Internal notes
+- QR export settings
+
+Example:
+
+Batch name: Google Review Cards January
+
+Product type: Google Review Card
+
+Quantity: 100
+
+Prefix: WV
+
+When the administrator clicks Generate Batch, the backend must:
+
+1. Create a unique batch record.
+2. Generate the requested number of unique public card IDs.
+3. Generate an independent activation key for each product.
+4. Create a permanent redirect URL for every product.
+5. Generate QR codes containing those URLs.
+6. Associate all products with the batch.
+7. Set all initial product statuses to unactivated.
+8. Save the records in the database.
+9. Return a batch summary.
+10. Provide secure access to the newly generated activation key export.
+
+Use database uniqueness constraints.
+
+Handle ID collisions safely.
+
+Use transactions or a reliable background job process for large batches.
+
+Use idempotency protection to prevent duplicate batches when the administrator double-clicks or retries a request.
+
+For large quantities, show generation progress.
+
+Do not report a batch as completed if only part of it was successfully created.
+
+## Batch detail page
+
+Display:
+
+- Batch ID
+- Batch name
+- Product type
+- Creation date
+- Total quantity
+- Activated quantity
+- Unactivated quantity
+- Suspended quantity
+- Activation percentage
+- Internal notes
+- Generation status
+
+Display a table of all products in that batch.
+
+Provide search, sorting, filtering, and pagination.
+
+## Batch actions
+
+Allow the administrator to:
+
+- Download all QR codes
+- Download batch CSV
+- Download printable QR sheets
+- Download available secure activation key exports
+- Edit batch name
+- Edit internal notes
+- Archive the batch
+- View individual products
+
+Archiving a batch must not automatically break activated products.
+
+Require explicit confirmation before any operation that affects live products.
+
+---
+
+# 13. QR code generation engine
+
+Use a reliable QR generation library.
+
+QR codes must be generated from the permanent WAVEit URL.
+
+Provide the following download formats:
+
+- PNG
+- SVG
+- ZIP containing individual QR codes
+- Printable PDF sheets
+- CSV containing public card IDs and permanent URLs
+
+SVG files must be suitable for professional printing and resizing.
+
+## QR code settings
+
+Allow administrators to configure:
+
+- QR image dimensions
+- Foreground color
+- Background color
+- Error correction level
+- Quiet zone
+- Optional WAVEit logo
+- File naming convention
+
+Default settings:
+
+- Black foreground
+- White background
+- High-resolution output
+- Standard four-module quiet zone
+- Error correction level M, or higher where required
+
+If a logo is embedded, use appropriate error correction and limit logo coverage.
+
+Prioritize scan reliability over decorative appearance.
+
+## File naming
+
+Example:
+
+WV8K4M2X.png
+
+WV8K4M2X.svg
+
+## Storage strategy
+
+The database is the source of truth for:
+
+- Public card ID
+- Permanent redirect URL
+- Domain
+- QR generation settings
+
+QR images may be generated on demand from these values.
+
+Do not require permanent storage of every QR image if it can be regenerated reliably.
+
+If caching or storage is implemented, use appropriate access controls.
+
+QR image generation must never create a new card record.
+
+Downloading an existing QR code must not change its public ID or destination.
+
+---
+
+# 14. Printable manufacturing sheets
+
+Create a printable PDF export feature.
+
+Allow the administrator to select:
+
+- A4 or Letter paper
+- QR dimensions in millimeters
+- Number of columns
+- Number of rows
+- Horizontal spacing
+- Vertical spacing
+- Page margins
+- Include or exclude public card ID
+- Include or exclude cut guides
+
+Support printing for:
+
+- PVC business cards
+- Small keychains
+- Acrylic stands
+- NFC stickers
+- Google Review cards
+
+Provide optional CR80 card layout dimensions of 85.60 × 53.98 mm.
+
+Allow custom dimensions for other products.
+
+Generate separate documents for public QR codes and private activation keys.
+
+Never print private activation keys directly on publicly accessible product surfaces by default.
+
+Private activation keys should be printed on separate inserts, protected labels, or packaging.
+
+---
+
+# 15. NFC integration
+
+WAVEit must work with standard NFC tags capable of storing an NDEF URI record.
+
+Examples:
+
+- NTAG213
+- NTAG215
+- NTAG216
+
+The NFC chip must contain the same permanent URL as the printed QR code.
+
+Example:
+
+https://yourdomain.com/c/WV8K4M2X
+
+When the administrator manufactures a product:
+
+1. Generate the product in WAVEit.
+2. Copy its permanent URL.
+3. Open a compatible NFC writing application.
+4. Write the URL as an NDEF URI record.
+5. Test the NFC tag.
+6. Confirm that the QR code and NFC tag open the same product.
+7. Optionally lock the NFC tag after successful verification.
+
+Provide a Copy NFC URL button in the administrator dashboard.
+
+Provide an NFC manufacturing status field:
+
+- Not programmed
+- Programmed
+- Tested
+- Locked
+
+These statuses are manually confirmed unless actual device integration is available.
+
+Do not falsely claim that the website can program NFC chips on every phone.
+
+Web NFC functionality may be provided only on supported devices and browsers.
+
+For unsupported devices, provide manual NFC-writing instructions.
+
+Once the permanent URL is written to the NFC chip, future destination updates must not require rewriting it.
+
+---
+
+# 16. All products management
+
+Route:
+
+/admin/products
+
+Display a table containing:
+
+- Public card ID
+- Product type
+- Batch
+- Customer name
+- Destination URL
+- Product status
+- Activation date
+- Total scans
+- Creation date
+- Last updated
+- Actions
+
+Provide:
+
+- Search by public card ID
+- Search by customer name
+- Search by batch
+- Filter by product type
+- Filter by activation status
+- Filter by creation date
+- Sort by scans
+- Sort by activation date
+- Pagination
+- CSV export
+
+## Individual product page
+
+Display:
+
+- QR code preview
+- Public card ID
+- Permanent redirect URL
+- Current destination URL
+- Product type
+- Batch information
+- Customer details
+- Activation status
+- Activation date
+- Total scans
+- NFC manufacturing status
+- Destination update history
+- Audit history
+
+Administrator actions:
+
+- Download QR code
+- Copy permanent URL
+- Copy NFC URL
+- Edit destination URL
+- Edit customer information
+- Suspend product
+- Reactivate suspended product
+- Replace unused activation key
+- Reset customer access
+- Retire product
+
+Sensitive actions must require confirmation.
+
+All sensitive actions must be logged.
+
+Do not permanently delete activated product records through ordinary dashboard actions.
+
+---
+
+# 17. Customer management
+
+Route:
+
+/admin/customers
+
+Customer information may include:
+
+- Customer name
+- Business name
+- Verified email
+- Optional phone number
+- Assigned products
+- Activation date
+- Product status
+- Last activity
+
+Do not require unnecessary personal information.
+
+Allow customers to own multiple products.
+
+The basic activation workflow must still work without requiring a full customer account.
+
+If multiple products are grouped under one customer, ensure that ownership is verified.
+
+Do not automatically associate products based on unverified email addresses.
+
+The administrator should be able to view the products belonging to each customer.
+
+Customer information must never appear on public redirect pages.
+
+---
+
+# 18. Analytics and scan tracking
+
+Create a real analytics system.
+
+Record a scan event whenever a public product URL is successfully resolved to an active destination.
+
+Suggested information:
+
+- Event ID
+- Product ID
+- Timestamp
+- Destination at the time of the scan
+- Device category where reasonably detectable
+- Browser category where reasonably detectable
+- Approximate country or region where legally and technically appropriate
+- Referrer where available
+
+Do not unnecessarily store raw IP addresses or sensitive device fingerprints.
+
+Clearly distinguish total scan events from estimated unique visitors.
+
+Do not claim exact unique-person counts without reliable supporting data.
+
+## Important QR and NFC limitation
+
+If the printed QR code and NFC chip contain exactly the same URL, the backend cannot reliably determine whether the visitor scanned the QR code or tapped the NFC chip.
+
+Therefore, either:
+
+- Display combined scan analytics, or
+- Support optional source-specific permanent URLs.
+
+Example:
+
+QR:
+
+https://yourdomain.com/c/WV8K4M2X?source=qr
+
+NFC:
+
+https://yourdomain.com/c/WV8K4M2X?source=nfc
+
+Both must resolve to the same product and destination.
+
+Source parameters are informational and can be modified by visitors, so they must not be treated as verified proof of scanning method.
+
+Do not invent QR-versus-NFC statistics.
+
+## Analytics dashboard
+
+Provide:
+
+- Total scans
+- Scans today
+- Scans by date
+- Scans by product
+- Scans by batch
+- Scans by product type
+- Device distribution
+- Most scanned products
+- Date range filters
+- CSV export
+
+Keep scan tracking lightweight.
+
+A failure to record a noncritical analytics event should not unnecessarily prevent a valid redirect.
+
+---
+
+# 19. Domain management
+
+Create a Domain Settings section.
+
+Route:
+
+/admin/settings/domains
+
+The administrator should be able to configure the preferred public redirect domain.
+
+Example domains:
+
+- yourdomain.com
+- tap.yourdomain.com
+- qr.yourdomain.com
+
+Use placeholders until the actual domain is purchased and configured.
+
+Display:
+
+- Current public redirect domain
+- Default application domain
+- Domain verification status
+- DNS configuration instructions
+- HTTPS status where verifiable
+- Number of products associated with each domain
+
+Provide the ability to select a default domain for future batches.
+
+## Critical domain rules
+
+Existing printed QR codes must continue to work.
+
+Changing the default domain must not silently modify the permanent URLs of existing products.
+
+Store the original domain or complete permanent URL for each product.
+
+Keep old redirect domains operational for as long as their physical products are in circulation.
+
+If the administrator wants to migrate domains, display a warning explaining that existing physical QR codes cannot be changed remotely.
+
+Adding a domain inside the administrator dashboard does not automatically purchase the domain or configure DNS.
+
+Provide actual hosting-provider configuration instructions.
+
+Do not show a domain as verified unless verification has succeeded.
+
+Support custom domains and HTTPS through the selected hosting provider.
+
+---
+
+# 20. Database architecture
+
+Use PostgreSQL with properly designed tables, indexes, constraints, and migrations.
+
+## Table: administrators
+
+Fields:
+
+- id
+- auth_user_id
+- full_name
+- role
+- status
+- created_at
+- updated_at
+
+## Table: product_types
+
+Fields:
+
+- id
+- name
+- slug
+- description
+- is_active
+- created_at
+- updated_at
+
+## Table: domains
+
+Fields:
+
+- id
+- hostname
+- verification_status
+- is_default
+- is_active
+- created_at
+- verified_at
+
+## Table: batches
+
+Fields:
+
+- id
+- batch_code
+- batch_name
+- product_type_id
+- requested_quantity
+- generated_quantity
+- generation_status
+- manufacturing_reference
+- notes
+- created_by
+- created_at
+- updated_at
+- archived_at
+
+## Table: cards
+
+Fields:
+
+- id
+- card_code
+- batch_id
+- product_type_id
+- domain_id
+- permanent_url
+- destination_url
+- card_status
+- customer_id
+- nfc_status
+- qr_configuration
+- activated_at
+- suspended_at
+- retired_at
+- created_at
+- updated_at
+- last_destination_update_at
+
+Use a unique constraint on card_code.
+
+Use a unique constraint on permanent_url.
+
+## Table: activation_keys
+
+Fields:
+
+- id
+- card_id
+- key_hash
+- key_status
+- created_at
+- consumed_at
+- revoked_at
+- created_by
+
+Allow only one valid unused activation key per product at a time.
+
+## Table: card_credentials
+
+Fields:
+
+- id
+- card_id
+- password_hash
+- recovery_email
+- recovery_email_verified_at
+- password_updated_at
+- created_at
+
+Do not expose this table to public frontend queries.
+
+## Table: customers
+
+Fields:
+
+- id
+- customer_name
+- business_name
+- email
+- email_verified_at
+- phone
+- created_at
+- updated_at
+
+## Table: scan_events
+
+Fields:
+
+- id
+- card_id
+- scanned_at
+- source
+- device_category
+- browser_category
+- approximate_region
+- referrer
+- destination_snapshot
+
+## Table: destination_history
+
+Fields:
+
+- id
+- card_id
+- previous_destination
+- new_destination
+- changed_by_type
+- changed_by_id
+- changed_at
+
+## Table: audit_logs
+
+Fields:
+
+- id
+- actor_type
+- actor_id
+- action
+- entity_type
+- entity_id
+- safe_metadata
+- created_at
+
+Never store plaintext passwords, activation keys, authentication tokens, or unnecessary sensitive information in audit logs.
+
+## Table: platform_settings
+
+Fields:
+
+- id
+- setting_key
+- setting_value
+- updated_by
+- updated_at
+
+Add supporting tables for:
+
+- Secure sessions
+- Password recovery tokens
+- Temporary activation authorizations
+- Batch generation jobs
+- Idempotency records
+
+Use foreign keys and appropriate database constraints.
+
+Add indexes for common searches, public card resolution, batch filtering, and analytics.
+
+Use UTC timestamps internally and display dates in the configured timezone.
+
+---
+
+# 21. Product status lifecycle
+
+Use a clearly defined status system.
+
+Supported statuses:
+
+- unactivated
+- active
+- suspended
+- retired
+
+## Allowed transitions
+
+Unactivated → Active
+
+Active → Suspended
+
+Suspended → Active
+
+Unactivated → Retired
+
+Active → Retired
+
+Suspended → Retired
+
+Retired products must not be automatically reassigned.
+
+If an ownership-transfer or factory-reset feature is added, make it a separate administrator-controlled workflow.
+
+It must:
+
+- Revoke existing customer sessions.
+- Remove or securely detach previous ownership.
+- Invalidate old activation keys.
+- Generate a new activation key.
+- Remove the previous destination where appropriate.
+- Preserve the authorized audit history.
+
+Require explicit confirmation.
+
+---
+
+# 22. Backend APIs
+
+Implement secure APIs or equivalent server actions.
+
+Suggested public endpoints:
+
+- GET /c/[cardId]
+- POST /api/activation/verify
+- POST /api/activation/complete
+- POST /api/customer/login
+- POST /api/customer/logout
+- POST /api/customer/recovery/request
+- POST /api/customer/recovery/reset
+
+Suggested customer endpoints:
+
+- GET /api/customer/product
+- PATCH /api/customer/destination
+- PATCH /api/customer/password
+- GET /api/customer/analytics
+- GET /api/customer/qr
+
+Suggested administrator endpoints:
+
+- GET /api/admin/dashboard
+- GET /api/admin/batches
+- POST /api/admin/batches
+- GET /api/admin/batches/[id]
+- PATCH /api/admin/batches/[id]
+- GET /api/admin/batches/[id]/export
+- GET /api/admin/products
+- GET /api/admin/products/[id]
+- PATCH /api/admin/products/[id]
+- POST /api/admin/products/[id]/suspend
+- POST /api/admin/products/[id]/reactivate
+- POST /api/admin/products/[id]/replace-key
+- POST /api/admin/products/[id]/reset-access
+- GET /api/admin/customers
+- GET /api/admin/analytics
+- GET /api/admin/domains
+- POST /api/admin/domains
+- GET /api/admin/audit-logs
+
+All endpoints must implement appropriate authentication, authorization, input validation, error handling, and rate limiting.
+
+Never trust a card ID supplied by a customer without checking ownership.
+
+---
+
+# 23. Security requirements
+
+Security is mandatory.
+
+Implement:
+
+- Secure password hashing using Argon2id or an appropriate bcrypt configuration.
+- Secure activation key hashing.
+- Cryptographically secure random ID generation.
+- Server-side authorization.
+- Supabase Row Level Security.
+- Secure session management.
+- HTTP-only cookies.
+- Secure cookies in production.
+- Appropriate SameSite cookie configuration.
+- CSRF protection for state-changing requests.
+- Rate limiting.
+- Brute-force protection.
+- Input validation.
+- SQL injection protection.
+- Cross-site scripting protection.
+- Secure response headers.
+- Protection against unauthorized object access.
+- Expiring activation authorization tokens.
+- Expiring password recovery tokens.
+- Audit logging.
+- Database backups.
+
+The Supabase service-role key must remain server-side.
+
+Public users must never have unrestricted access to the cards table.
+
+Only expose the minimum public information required for activation and redirects.
+
+Administrator authentication must not rely solely on hiding the administrator URL.
+
+## Destination URL validation
+
+Allow valid HTTP and HTTPS destination URLs.
+
+Prefer HTTPS.
+
+Reject:
+
+- javascript: URLs
+- data: URLs
+- file: URLs
+- Malformed URLs
+- URLs containing embedded credentials
+- Unsafe or unsupported protocols
+- Obvious redirect loops
+
+Prevent WAVEit products from redirecting back to themselves or creating detectable redirect cycles.
+
+Do not automatically fetch arbitrary customer-provided URLs from the backend.
+
+If URL preview fetching is implemented, protect against server-side request forgery and private-network access.
+
+Include an abuse-reporting mechanism and administrator suspension controls for phishing, scams, malware, and other malicious destinations.
+
+---
+
+# 24. UI and visual design
+
+Create a premium, modern, minimal interface.
+
+The application should look like a professional SaaS product.
+
+Brand name: WAVEit
+
+Suggested design system:
+
+- Deep navy or near-black
+- Electric blue accent
+- White
+- Soft gray
+- Subtle gradients
+- Clean typography
+
+Use Inter, Manrope, or a similar modern font.
+
+Provide a replaceable WAVEit logo asset.
+
+Do not permanently embed an invented logo into every component.
+
+## Administrator interface
+
+Use:
+
+- Collapsible sidebar
+- Top navigation
+- Clean statistics cards
+- Professional charts
+- Responsive tables
+- Search and filter controls
+- Confirmation dialogs
+- Status indicators
+- Toast notifications
+- Skeleton loading states
+- Empty states
+
+## Customer interface
+
+Keep customer-facing pages extremely simple.
+
+Prioritize:
+
+- Mobile-first design
+- Large readable text
+- Large touch-friendly buttons
+- Minimal input fields
+- Fast loading
+- Clear error messages
+- No unnecessary navigation
+- No distracting advertisements
+
+Support desktop, tablet, Android, and iPhone browsers.
+
+Use accessible color contrast, keyboard navigation, proper form labels, and visible focus indicators.
+
+Provide light mode and optional dark mode for the administrator dashboard.
+
+---
+
+# 25. Public landing page
+
+Create a professional landing page at the root domain.
+
+Sections:
+
+## Hero
+
+Headline:
+
+"One Tap. Endless Possibilities."
+
+Description:
+
+"Transform ordinary products into smart digital experiences with WAVEit dynamic QR and NFC technology."
+
+Buttons:
+
+- Activate My Product
+- Manage My Product
+
+## How it works
+
+1. Scan or tap your WAVEit product.
+2. Enter your activation key.
+3. Set your destination.
+4. Share your digital experience.
+
+## Product categories
+
+Show supported product types.
+
+## Benefits
+
+- Permanent QR codes
+- Editable destinations
+- No application required
+- NFC compatible
+- Easy activation
+- Secure management
+
+## Support
+
+Provide configurable support email, phone number, and WhatsApp details.
+
+Do not invent contact information.
+
+## Footer
+
+Include:
+
+- WAVEit branding
+- Privacy Policy
+- Terms of Service
+- Support
+- Report Abuse
+- Manage Product
+
+The landing page must not interfere with direct redirects from activated products.
+
+---
+
+# 26. Application routes
+
+Implement the following pages.
+
+Public:
+
+- /
+- /c/[cardId]
+- /activate/[cardId]
+- /activate/[cardId]/setup
+- /activate/[cardId]/success
+- /manage
+- /manage/[cardId]
+- /support
+- /privacy
+- /terms
+- /report-abuse
+
+Customer:
+
+- /customer/dashboard
+- /customer/destination
+- /customer/security
+- /customer/analytics
+
+Administrator:
+
+- /admin/login
+- /admin
+- /admin/batches
+- /admin/batches/new
+- /admin/batches/[id]
+- /admin/products
+- /admin/products/[id]
+- /admin/activation-keys
+- /admin/customers
+- /admin/customers/[id]
+- /admin/analytics
+- /admin/product-types
+- /admin/settings
+- /admin/settings/domains
+- /admin/audit-logs
+
+Protect private pages using server-side authorization.
+
+---
+
+# 27. Export and reporting system
+
+Support CSV, PNG, SVG, ZIP, and PDF exports where appropriate.
+
+## Public manufacturing CSV
+
+Include:
+
+- Batch ID
+- Batch name
+- Card ID
+- Product type
+- Permanent URL
+- QR filename
+
+## Private activation CSV
+
+Include:
+
+- Batch ID
+- Card ID
+- Newly generated activation key
+
+Only authorized administrators may access this export.
+
+If activation keys are exported once and subsequently stored only as hashes, clearly explain that original keys cannot be downloaded again.
+
+Provide replacement keys when required.
+
+## Analytics CSV
+
+Include:
+
+- Date
+- Product ID
+- Batch
+- Scan count
+- Available source information
+
+Protect customer information and prevent spreadsheet formula injection in CSV exports.
+
+---
+
+# 28. Performance and scalability
+
+Design the system to support growth from small manufacturing batches to large-scale distribution.
+
+Target architecture should accommodate:
+
+- 100 products
+- 1,000 products
+- 10,000 products
+- 100,000 or more products with appropriate infrastructure scaling
+
+These are architectural goals, not untested performance guarantees.
+
+Optimize:
+
+- Indexed card lookups
+- Lightweight public redirect routes
+- Server-side pagination
+- Efficient batch inserts
+- Background processing for large exports
+- Streaming large ZIP downloads where supported
+- Analytics aggregation
+- Database connection management
+
+Avoid downloading the entire database into the browser.
+
+Avoid loading unnecessary frontend scripts on public redirect routes.
+
+The public redirect path must remain fast even when the administrator dashboard is busy.
+
+---
+
+# 29. Error handling
+
+Provide meaningful error messages for:
+
+- Invalid card ID
+- Invalid activation key
+- Already activated product
+- Expired activation authorization
+- Invalid destination URL
+- Incorrect password
+- Unauthorized access
+- Suspended product
+- Retired product
+- Network failure
+- Database failure
+- Duplicate batch request
+- QR generation failure
+- Export failure
+- Domain verification failure
+
+Provide retry options where appropriate.
+
+Never display raw internal exceptions to public users.
+
+Maintain server-side error logs with sensitive information removed.
+
+---
+
+# 30. Testing requirements
+
+Write automated tests and perform end-to-end testing.
+
+## Test 1: Batch creation
+
+Create a batch of 100 products.
+
+Verify:
+
+- Exactly 100 product records exist.
+- All public IDs are unique.
+- All activation keys are unique.
+- All products are unactivated.
+- All products belong to the correct batch.
+- All permanent URLs resolve to the correct products.
+
+## Test 2: QR scanning
+
+Download a QR code and decode it.
+
+Verify that the encoded URL exactly matches the stored permanent URL.
+
+## Test 3: Customer activation
+
+Open an unactivated product.
+
+Verify:
+
+- Activation page appears.
+- Incorrect activation key is rejected.
+- Correct activation key opens destination setup.
+- Destination and password can be saved.
+- Product becomes active.
+- Activation key cannot be reused.
+
+## Test 4: Public redirect
+
+Scan an activated product.
+
+Verify that it redirects directly to the saved destination without authentication.
+
+## Test 5: Destination update
+
+Log in as the product owner.
+
+Change the destination URL.
+
+Scan the original QR code.
+
+Verify that it opens the new destination without changing the QR code.
+
+## Test 6: NFC compatibility
+
+Write the permanent URL to a compatible NFC tag using an external NFC writer.
+
+Verify on supported physical devices that tapping opens the same product as scanning the QR code.
+
+## Test 7: Unauthorized access
+
+Attempt to access another customer's product using a modified card ID.
+
+Verify that access is denied.
+
+## Test 8: Administrator suspension
+
+Suspend an active product.
+
+Verify that the public redirect stops.
+
+Reactivate the product.
+
+Verify that the original destination works again.
+
+## Test 9: Domain change
+
+Change the default domain for future batches.
+
+Verify that existing permanent URLs remain unchanged.
+
+## Test 10: Concurrent activation
+
+Attempt to activate the same product simultaneously from two sessions.
+
+Verify that only one activation succeeds.
+
+## Test 11: Security
+
+Test:
+
+- Brute-force protection
+- Invalid URL protocols
+- SQL injection attempts
+- Cross-site scripting attempts
+- Unauthorized API access
+- Expired recovery tokens
+- Session revocation
+- Activation key reuse
+
+## Test 12: Mobile responsiveness
+
+Test all customer-facing pages on common mobile viewport sizes.
+
+Do not mark physical NFC testing or live-domain testing as completed unless those tests were actually performed.
+
+---
+
+# 31. Deployment requirements
+
+Prepare the application for production deployment.
+
+Provide:
+
+- Complete GitHub-ready source code
+- package.json
+- Lockfile
+- README.md
+- .env.example
+- Supabase SQL migrations
+- Row Level Security policies
+- Database setup instructions
+- Administrator setup instructions
+- Local development instructions
+- Production deployment instructions
+- Custom domain configuration instructions
+- Backup and recovery instructions
+- Test execution instructions
+
+Suggested environment variables:
+
+- NEXT_PUBLIC_SUPABASE_URL
+- NEXT_PUBLIC_SUPABASE_ANON_KEY
+- SUPABASE_SERVICE_ROLE_KEY
+- APP_BASE_URL
+- DEFAULT_REDIRECT_DOMAIN
+- SESSION_SECRET
+- RECOVERY_EMAIL_PROVIDER_KEY
+
+Only include variables actually used by the implementation.
+
+Never commit actual secrets to GitHub.
+
+The README must explain:
+
+1. How to install dependencies.
+2. How to create the Supabase project.
+3. How to run database migrations.
+4. How to configure environment variables.
+5. How to create the first authorized administrator.
+6. How to run the application locally.
+7. How to deploy the application.
+8. How to connect a custom domain.
+9. How to generate the first batch.
+10. How to manufacture and activate the first product.
+
+---
+
+# 32. Complete real-world manufacturing example
+
+Demonstrate the entire system using this example.
+
+WAVEit wants to manufacture 100 Google Review NFC cards.
+
+The administrator logs in.
+
+The administrator creates a batch:
+
+Batch name: Google Review Batch 001
+
+Product type: Google Review Card
+
+Quantity: 100
+
+The system generates:
+
+- 100 unique public card IDs
+- 100 permanent redirect URLs
+- 100 QR codes
+- 100 independent activation keys
+
+The administrator downloads the QR codes.
+
+The administrator prints one unique QR code on each physical card.
+
+The administrator writes the matching permanent URL into each NFC chip.
+
+The administrator includes the corresponding private activation key inside the product packaging.
+
+A restaurant purchases one card.
+
+The restaurant owner scans the card.
+
+The activation page opens.
+
+The restaurant owner enters the private activation key.
+
+The destination setup page opens.
+
+The restaurant owner pastes the restaurant's Google Review link.
+
+The restaurant owner creates a management password.
+
+The restaurant owner clicks Save and Activate.
+
+The product becomes active.
+
+A restaurant visitor taps or scans the card.
+
+The Google Review page opens directly.
+
+Later, the restaurant owner wants to change the destination to an Instagram profile.
+
+The owner opens the management portal.
+
+The owner enters the card ID and password.
+
+The owner updates the destination URL.
+
+The same physical QR code and NFC chip now open Instagram.
+
+No reprinting is required.
+
+No NFC rewriting is required.
+
+No new product record is required.
+
+---
+
+# 33. Future expansion
+
+Structure the application so these features can be added later without rewriting the core redirect system:
+
+- Digital business card profile builder
+- Link-in-bio pages
+- Customer accounts with multiple products
+- Subscription plans
+- Payment integration
+- Reseller dashboards
+- Dealer management
+- Bulk customer assignment
+- Product inventory management
+- E-commerce integration
+- Loyalty and digital stamp cards
+- Restaurant menu builder
+- Google Review link generator
+- Advanced analytics
+- Custom branded landing pages
+- White-label solutions
+- API access for business customers
+- Multiple administrator roles
+- Mobile application integration
+
+Do not add unnecessary payment or subscription requirements to the initial activation workflow.
+
+The initial product must focus on reliable dynamic QR and NFC management.
+
+---
+
+# 34. Final development instructions
+
+Build the actual application, not merely a description of the application.
+
+Do not leave important buttons nonfunctional.
+
+Do not use browser local storage as the primary database.
+
+Do not simulate successful authentication.
+
+Do not simulate batch creation.
+
+Do not generate fake analytics.
+
+Do not expose private activation keys publicly.
+
+Do not encode customer destination URLs directly into permanent QR codes.
+
+Do not require public visitors to install an application.
+
+Do not require customers to log in every time someone scans their product.
+
+Do not automatically change existing permanent URLs when the administrator changes the default domain.
+
+Do not make the source code dependent on a single AI development platform.
+
+Implement database migrations, security policies, authentication, APIs, UI, error handling, exports, and tests.
+
+Build the project in logical stages:
+
+1. Database architecture and migrations.
+2. Authentication and authorization.
+3. Permanent redirect engine.
+4. Batch generation.
+5. QR code generation and exports.
+6. Customer activation.
+7. Customer management portal.
+8. Administrator dashboard.
+9. Analytics.
+10. Domain configuration.
+11. Security testing.
+12. Deployment documentation.
+
+After implementation, provide:
+
+- A complete project directory structure.
+- A summary of implemented features.
+- Database setup instructions.
+- Administrator login setup.
+- Local development instructions.
+- Deployment instructions.
+- A complete testing checklist.
+- A list of any unfinished features or limitations.
+
+Clearly identify any features that require external services, actual domain ownership, email provider credentials, physical NFC hardware, or manual configuration.
+
+The final result must be a secure, professional, scalable, mobile-friendly WAVEit platform that can be used to manufacture and sell real dynamic QR and NFC products.

@@ -1,0 +1,6 @@
+{
+  "name": "WAVEit",
+  "description": "Dynamic QR code and NFC smart product management platform. One Tap. Endless Possibilities.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

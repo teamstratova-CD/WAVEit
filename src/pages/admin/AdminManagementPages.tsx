@@ -1,0 +1,984 @@
+import React, { useEffect, useState } from 'react';
+import { Link, useParams } from 'react-router-dom';
+import {
+  ResponsiveContainer,
+  AreaChart,
+  Area,
+  BarChart,
+  Bar,
+  XAxis,
+  YAxis,
+  Tooltip,
+  CartesianGrid,
+} from 'recharts';
+import { AdminLayout } from '../../components/AdminLayout';
+import { StatusText } from '../../components/StatusText';
+import { useAuth } from '../../components/AuthContext';
+import { useToast } from '../../components/ToastContext';
+import {
+  addDomain,
+  getPublicSettings,
+  listAbuseReports,
+  listActivationLocks,
+  listAuditLogs,
+  listCustomers,
+  listDomains,
+  listMergedProducts,
+  listProductTypes,
+  listScanEvents,
+  listSupportTickets,
+  saveCustomer,
+  savePublicSettings,
+  setDefaultDomain,
+  updateAbuseReportStatus,
+  updateSupportTicketStatus,
+  upsertProductType,
+} from '../../services/waveitApi';
+import type {
+  AbuseReport,
+  ActivationLock,
+  AuditLogEntry,
+  CustomerRecord,
+  DomainConfig,
+  MergedProduct,
+  PlatformSettings,
+  ProductType,
+  QrErrorCorrection,
+  ScanEvent,
+  SupportTicket,
+} from '../../types/waveit';
+import { aggregateScansByDay, countScansToday } from '../../utils/analytics';
+import { downloadCsv } from '../../utils/csvExport';
+
+// 1. Activation Keys
+export function AdminActivationKeysPage() {
+  const [locks, setLocks] = useState<ActivationLock[]>([]);
+  const [filter, setFilter] = useState('all');
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    listActivationLocks()
+      .then(setLocks)
+      .finally(() => setLoading(false));
+  }, []);
+
+  const filtered = locks.filter((l) => filter === 'all' || l.keyStatus === filter);
+
+  return (
+    <AdminLayout title="Activation Keys" breadcrumb="Admin / Activation Keys">
+      <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
+        <p className="text-sm text-slate-600 dark:text-slate-400">
+          Activation keys are stored as SHA-256 hashes only. Plaintext keys are never retrievable
+          after one-time batch export.
+        </p>
+        <select
+          aria-label="Filter key status"
+          value={filter}
+          onChange={(e) => setFilter(e.target.value)}
+          className="px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#111827] text-sm"
+        >
+          <option value="all">All statuses</option>
+          <option value="unused">Unused</option>
+          <option value="consumed">Consumed</option>
+          <option value="revoked">Revoked</option>
+        </select>
+      </div>
+
+      <div className="bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-xl overflow-x-auto">
+        <table className="w-full text-sm text-left">
+          <thead className="border-b border-slate-200 dark:border-slate-800 text-xs text-slate-500">
+            <tr>
+              <th className="py-3 px-4 font-medium">Card ID</th>
+              <th className="py-3 px-4 font-medium">Key Hint</th>
+              <th className="py-3 px-4 font-medium">Status</th>
+              <th className="py-3 px-4 font-medium">Issued</th>
+              <th className="py-3 px-4 font-medium">Used / Revoked</th>
+              <th className="py-3 px-4 font-medium text-right">Action</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+            {loading ? (
+              <tr>
+                <td colSpan={6} className="py-10 text-center text-slate-400">
+                  Loading keys...
+                </td>
+              </tr>
+            ) : filtered.length === 0 ? (
+              <tr>
+                <td colSpan={6} className="py-10 text-center text-slate-500">
+                  No activation key records found.
+                </td>
+              </tr>
+            ) : (
+              filtered.map((l) => (
+                <tr key={l.keyHash}>
+                  <td className="py-3 px-4 font-mono font-medium">{l.cardCode}</td>
+                  <td className="py-3 px-4 font-mono text-xs text-slate-500">
+                    {l.keyHint || l.keyHash.slice(0, 8)}
+                  </td>
+                  <td className="py-3 px-4 text-xs capitalize">{l.keyStatus}</td>
+                  <td className="py-3 px-4 text-xs text-slate-500 tabular-nums">
+                    {new Date(l.createdAt).toLocaleDateString()}
+                  </td>
+                  <td className="py-3 px-4 text-xs text-slate-500 tabular-nums">
+                    {l.consumedAt
+                      ? new Date(l.consumedAt).toLocaleDateString()
+                      : l.revokedAt
+                      ? new Date(l.revokedAt).toLocaleDateString()
+                      : '—'}
+                  </td>
+                  <td className="py-3 px-4 text-right">
+                    <Link
+                      to={`/admin/products/${l.cardCode}`}
+                      className="text-xs font-medium text-[#2563EB] hover:underline"
+                    >
+                      Manage →
+                    </Link>
+                  </td>
+                </tr>
+              ))
+            )}
+          </tbody>
+        </table>
+      </div>
+    </AdminLayout>
+  );
+}
+
+// 2. Customers & Detail
+export function AdminCustomersPage() {
+  const { adminUser } = useAuth();
+  const { notify } = useToast();
+  const [customers, setCustomers] = useState<CustomerRecord[]>([]);
+  const [products, setProducts] = useState<MergedProduct[]>([]);
+  const [name, setName] = useState('');
+  const [business, setBusiness] = useState('');
+  const [email, setEmail] = useState('');
+  const [phone, setPhone] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  const load = () =>
+    Promise.all([listCustomers(), listMergedProducts()]).then(([c, p]) => {
+      setCustomers(c);
+      setProducts(p);
+    });
+
+  useEffect(() => {
+    load();
+  }, []);
+
+  const handleAdd = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!adminUser || !name.trim()) return;
+    setBusy(true);
+    try {
+      await saveCustomer(
+        { customerName: name, businessName: business, email, phone },
+        adminUser.uid
+      );
+      setName('');
+      setBusiness('');
+      setEmail('');
+      setPhone('');
+      notify('Customer added.', 'success');
+      await load();
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <AdminLayout title="Customers" breadcrumb="Admin / Customers">
+      <div className="grid lg:grid-cols-12 gap-6">
+        <form
+          onSubmit={handleAdd}
+          className="lg:col-span-4 bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-xl p-6 space-y-4 h-fit"
+        >
+          <h2 className="text-sm font-semibold">Add customer record</h2>
+          <div>
+            <label htmlFor="c-name" className="block text-xs text-slate-500 mb-1">
+              Customer name
+            </label>
+            <input
+              id="c-name"
+              required
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-sm"
+            />
+          </div>
+          <div>
+            <label htmlFor="c-biz" className="block text-xs text-slate-500 mb-1">
+              Business name (optional)
+            </label>
+            <input
+              id="c-biz"
+              value={business}
+              onChange={(e) => setBusiness(e.target.value)}
+              className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-sm"
+            />
+          </div>
+          <div>
+            <label htmlFor="c-email" className="block text-xs text-slate-500 mb-1">
+              Email (optional)
+            </label>
+            <input
+              id="c-email"
+              type="email"
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+              className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-sm"
+            />
+          </div>
+          <div>
+            <label htmlFor="c-phone" className="block text-xs text-slate-500 mb-1">
+              Phone (optional)
+            </label>
+            <input
+              id="c-phone"
+              value={phone}
+              onChange={(e) => setPhone(e.target.value)}
+              className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-sm"
+            />
+          </div>
+          <button
+            type="submit"
+            disabled={busy}
+            className="w-full py-2.5 rounded-lg bg-[#2563EB] text-white text-sm font-medium hover:bg-[#1D4ED8] cursor-pointer"
+          >
+            Save Customer
+          </button>
+        </form>
+
+        <div className="lg:col-span-8 bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-xl overflow-x-auto">
+          <table className="w-full text-sm text-left">
+            <thead className="border-b border-slate-200 dark:border-slate-800 text-xs text-slate-500">
+              <tr>
+                <th className="py-3 px-4 font-medium">Customer</th>
+                <th className="py-3 px-4 font-medium">Contact</th>
+                <th className="py-3 px-4 font-medium text-right">Products</th>
+                <th className="py-3 px-4 font-medium text-right">Action</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+              {customers.length === 0 ? (
+                <tr>
+                  <td colSpan={4} className="py-10 text-center text-slate-500">
+                    No customer records yet.
+                  </td>
+                </tr>
+              ) : (
+                customers.map((c) => {
+                  const count = products.filter((p) => p.customerId === c.id).length;
+                  return (
+                    <tr key={c.id}>
+                      <td className="py-3 px-4">
+                        <div className="font-medium">{c.customerName}</div>
+                        {c.businessName && (
+                          <div className="text-xs text-slate-500">{c.businessName}</div>
+                        )}
+                      </td>
+                      <td className="py-3 px-4 text-xs text-slate-500">
+                        {c.email || c.phone || '—'}
+                      </td>
+                      <td className="py-3 px-4 text-right tabular-nums">{count}</td>
+                      <td className="py-3 px-4 text-right">
+                        <Link
+                          to={`/admin/customers/${c.id}`}
+                          className="text-xs font-medium text-[#2563EB] hover:underline"
+                        >
+                          View →
+                        </Link>
+                      </td>
+                    </tr>
+                  );
+                })
+              )}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </AdminLayout>
+  );
+}
+
+export function AdminCustomerDetailPage() {
+  const { id } = useParams<{ id: string }>();
+  const [customer, setCustomer] = useState<CustomerRecord | null>(null);
+  const [products, setProducts] = useState<MergedProduct[]>([]);
+
+  useEffect(() => {
+    Promise.all([listCustomers(), listMergedProducts()]).then(([c, p]) => {
+      setCustomer(c.find((x) => x.id === id) || null);
+      setProducts(p.filter((x) => x.customerId === id));
+    });
+  }, [id]);
+
+  return (
+    <AdminLayout
+      title={customer?.customerName || 'Customer'}
+      breadcrumb="Admin / Customers / Detail"
+    >
+      {!customer ? (
+        <p className="text-sm text-slate-500">Customer not found.</p>
+      ) : (
+        <div className="space-y-6">
+          <div className="bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-xl p-6 grid sm:grid-cols-3 gap-4 text-sm">
+            <div>
+              <div className="text-xs text-slate-500">Business</div>
+              <div className="font-medium mt-0.5">{customer.businessName || '—'}</div>
+            </div>
+            <div>
+              <div className="text-xs text-slate-500">Email</div>
+              <div className="font-medium mt-0.5">{customer.email || '—'}</div>
+            </div>
+            <div>
+              <div className="text-xs text-slate-500">Phone</div>
+              <div className="font-medium mt-0.5">{customer.phone || '—'}</div>
+            </div>
+          </div>
+
+          <div className="bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-xl overflow-x-auto">
+            <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 text-sm font-semibold">
+              Assigned products ({products.length})
+            </div>
+            <table className="w-full text-sm text-left">
+              <thead className="border-b border-slate-200 dark:border-slate-800 text-xs text-slate-500">
+                <tr>
+                  <th className="py-3 px-4 font-medium">Card ID</th>
+                  <th className="py-3 px-4 font-medium">Type</th>
+                  <th className="py-3 px-4 font-medium">Status</th>
+                  <th className="py-3 px-4 font-medium text-right">Scans</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                {products.length === 0 ? (
+                  <tr>
+                    <td colSpan={4} className="py-8 text-center text-slate-500">
+                      No products assigned yet.
+                    </td>
+                  </tr>
+                ) : (
+                  products.map((p) => (
+                    <tr key={p.cardCode}>
+                      <td className="py-3 px-4 font-mono">
+                        <Link
+                          to={`/admin/products/${p.cardCode}`}
+                          className="text-[#2563EB] hover:underline"
+                        >
+                          {p.cardCode}
+                        </Link>
+                      </td>
+                      <td className="py-3 px-4 text-xs">{p.productTypeName}</td>
+                      <td className="py-3 px-4">
+                        <StatusText status={p.cardStatus} />
+                      </td>
+                      <td className="py-3 px-4 text-right tabular-nums">{p.scanCount}</td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+    </AdminLayout>
+  );
+}
+
+// 3. Analytics
+export function AdminAnalyticsPage() {
+  const [scans, setScans] = useState<ScanEvent[]>([]);
+  const [products, setProducts] = useState<MergedProduct[]>([]);
+  const [days, setDays] = useState(14);
+
+  useEffect(() => {
+    Promise.all([listScanEvents(500), listMergedProducts()]).then(([s, p]) => {
+      setScans(s);
+      setProducts(p);
+    });
+  }, []);
+
+  const series = aggregateScansByDay(scans, days);
+  const deviceCounts = new Map<string, number>();
+  for (const s of scans) {
+    deviceCounts.set(s.deviceCategory, (deviceCounts.get(s.deviceCategory) ?? 0) + 1);
+  }
+  const devices = Array.from(deviceCounts.entries()).map(([device, count]) => ({ device, count }));
+  const topProducts = [...products].sort((a, b) => b.scanCount - a.scanCount).slice(0, 8);
+
+  const exportAnalytics = () => {
+    downloadCsv(
+      'waveit-scan-analytics.csv',
+      ['Date', 'Product ID', 'Source', 'Device', 'Browser', 'Destination'],
+      scans.map((s) => [
+        s.scannedAt,
+        s.cardCode,
+        s.source,
+        s.deviceCategory,
+        s.browserCategory,
+        s.destinationSnapshot,
+      ])
+    );
+  };
+
+  return (
+    <AdminLayout
+      title="Analytics"
+      breadcrumb="Admin / Analytics"
+      actions={
+        <div className="flex items-center gap-2">
+          <select
+            aria-label="Date range"
+            value={days}
+            onChange={(e) => setDays(Number(e.target.value))}
+            className="px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#111827] text-xs"
+          >
+            <option value={7}>Last 7 days</option>
+            <option value={14}>Last 14 days</option>
+            <option value={30}>Last 30 days</option>
+          </select>
+          <button
+            type="button"
+            onClick={exportAnalytics}
+            className="px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-medium cursor-pointer"
+          >
+            Export CSV
+          </button>
+        </div>
+      }
+    >
+      <div className="grid grid-cols-2 lg:grid-cols-3 gap-4 mb-6">
+        <div className="bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-xl p-5">
+          <div className="text-xs text-slate-500">Total scan events</div>
+          <div className="text-3xl font-bold tabular-nums mt-1">
+            {products.reduce((s, p) => s + p.scanCount, 0)}
+          </div>
+        </div>
+        <div className="bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-xl p-5">
+          <div className="text-xs text-slate-500">Scans today</div>
+          <div className="text-3xl font-bold tabular-nums mt-1">{countScansToday(scans)}</div>
+        </div>
+        <div className="bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-xl p-5 col-span-2 lg:col-span-1">
+          <div className="text-xs text-slate-500">QR vs NFC note</div>
+          <p className="text-xs text-slate-600 dark:text-slate-400 mt-1.5 leading-relaxed">
+            Combined unless source-specific URLs (`?source=qr` / `?source=nfc`) are printed and
+            programmed.
+          </p>
+        </div>
+      </div>
+
+      <div className="grid lg:grid-cols-12 gap-6 mb-6">
+        <div className="lg:col-span-8 bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-xl p-6">
+          <h2 className="text-sm font-semibold mb-4">Scans over time</h2>
+          <div className="h-64">
+            <ResponsiveContainer width="100%" height="100%">
+              <AreaChart data={series}>
+                <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" vertical={false} />
+                <XAxis dataKey="label" tick={{ fontSize: 11, fill: '#64748b' }} axisLine={false} tickLine={false} />
+                <YAxis allowDecimals={false} tick={{ fontSize: 11, fill: '#64748b' }} axisLine={false} tickLine={false} />
+                <Tooltip />
+                <Area type="monotone" dataKey="scans" stroke="#2563EB" fill="#2563EB" fillOpacity={0.14} strokeWidth={2} />
+              </AreaChart>
+            </ResponsiveContainer>
+          </div>
+        </div>
+
+        <div className="lg:col-span-4 bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-xl p-6">
+          <h2 className="text-sm font-semibold mb-4">Device distribution</h2>
+          {devices.length === 0 ? (
+            <p className="text-sm text-slate-400 py-16 text-center">No scan events yet.</p>
+          ) : (
+            <div className="h-64">
+              <ResponsiveContainer width="100%" height="100%">
+                <BarChart data={devices}>
+                  <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" vertical={false} />
+                  <XAxis dataKey="device" tick={{ fontSize: 11, fill: '#64748b' }} />
+                  <YAxis allowDecimals={false} tick={{ fontSize: 11, fill: '#64748b' }} />
+                  <Tooltip />
+                  <Bar dataKey="count" fill="#0F172A" radius={[4, 4, 0, 0]} />
+                </BarChart>
+              </ResponsiveContainer>
+            </div>
+          )}
+        </div>
+      </div>
+
+      <div className="bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-xl overflow-x-auto">
+        <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 text-sm font-semibold">
+          Most scanned products
+        </div>
+        <table className="w-full text-sm text-left">
+          <thead className="border-b border-slate-200 dark:border-slate-800 text-xs text-slate-500">
+            <tr>
+              <th className="py-3 px-4 font-medium">Card ID</th>
+              <th className="py-3 px-4 font-medium">Type</th>
+              <th className="py-3 px-4 font-medium">Destination</th>
+              <th className="py-3 px-4 font-medium text-right">Scans</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+            {topProducts.length === 0 ? (
+              <tr>
+                <td colSpan={4} className="py-8 text-center text-slate-500">
+                  No products yet.
+                </td>
+              </tr>
+            ) : (
+              topProducts.map((p) => (
+                <tr key={p.cardCode}>
+                  <td className="py-3 px-4 font-mono">
+                    <Link to={`/admin/products/${p.cardCode}`} className="text-[#2563EB] hover:underline">
+                      {p.cardCode}
+                    </Link>
+                  </td>
+                  <td className="py-3 px-4 text-xs">{p.productTypeName}</td>
+                  <td className="py-3 px-4 text-xs text-slate-500 max-w-sm truncate">
+                    {p.destinationUrl || '—'}
+                  </td>
+                  <td className="py-3 px-4 text-right tabular-nums font-medium">{p.scanCount}</td>
+                </tr>
+              ))
+            )}
+          </tbody>
+        </table>
+      </div>
+    </AdminLayout>
+  );
+}
+
+// 4. Product Types
+export function AdminProductTypesPage() {
+  const { adminUser } = useAuth();
+  const { notify } = useToast();
+  const [types, setTypes] = useState<ProductType[]>([]);
+  const [name, setName] = useState('');
+  const [description, setDescription] = useState('');
+  const [dimensions, setDimensions] = useState('85.60 × 53.98 mm (CR80)');
+
+  const load = () => listProductTypes().then(setTypes);
+  useEffect(() => {
+    load();
+  }, []);
+
+  const handleAdd = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!adminUser || !name.trim()) return;
+    const slug = name
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-|-$/g, '')
+      .slice(0, 64);
+    await upsertProductType(
+      { slug, name: name.trim(), description: description.trim(), defaultDimensions: dimensions, nfcCompatible: true, isActive: true },
+      adminUser.uid,
+      true
+    );
+    setName('');
+    setDescription('');
+    notify('Product type saved.', 'success');
+    await load();
+  };
+
+  return (
+    <AdminLayout title="Product Types" breadcrumb="Admin / Product Types">
+      <div className="grid lg:grid-cols-12 gap-6">
+        <form
+          onSubmit={handleAdd}
+          className="lg:col-span-4 bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-xl p-6 space-y-4 h-fit"
+        >
+          <h2 className="text-sm font-semibold">Add product type</h2>
+          <input
+            required
+            placeholder="Type name"
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-sm"
+          />
+          <textarea
+            rows={2}
+            placeholder="Short description"
+            value={description}
+            onChange={(e) => setDescription(e.target.value)}
+            className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-sm"
+          />
+          <input
+            placeholder="Dimensions"
+            value={dimensions}
+            onChange={(e) => setDimensions(e.target.value)}
+            className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-sm"
+          />
+          <button
+            type="submit"
+            className="w-full py-2.5 rounded-lg bg-[#2563EB] text-white text-sm font-medium cursor-pointer"
+          >
+            Save Type
+          </button>
+        </form>
+
+        <div className="lg:col-span-8 bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-xl divide-y divide-slate-100 dark:divide-slate-800">
+          {types.map((pt) => (
+            <div key={pt.slug} className="p-4 flex items-start justify-between gap-4">
+              <div>
+                <div className="font-medium text-sm">{pt.name}</div>
+                <div className="text-xs text-slate-500 mt-0.5">{pt.description}</div>
+                {pt.defaultDimensions && (
+                  <div className="text-xs text-slate-400 mt-1">{pt.defaultDimensions}</div>
+                )}
+              </div>
+              <span className="text-xs font-mono text-slate-400 shrink-0">{pt.slug}</span>
+            </div>
+          ))}
+        </div>
+      </div>
+    </AdminLayout>
+  );
+}
+
+// 5. Domain Settings
+export function AdminDomainsPage() {
+  const { adminUser } = useAuth();
+  const { notify } = useToast();
+  const [domains, setDomains] = useState<DomainConfig[]>([]);
+  const [products, setProducts] = useState<MergedProduct[]>([]);
+  const [hostname, setHostname] = useState('');
+  const [notes, setNotes] = useState('');
+
+  const load = () =>
+    Promise.all([listDomains(), listMergedProducts()]).then(([d, p]) => {
+      setDomains(d);
+      setProducts(p);
+    });
+
+  useEffect(() => {
+    load();
+  }, []);
+
+  const handleAdd = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!adminUser || !hostname.trim()) return;
+    await addDomain({ hostname, protocol: 'https', notes }, adminUser.uid);
+    setHostname('');
+    setNotes('');
+    notify('Domain added with pending verification status.', 'success');
+    await load();
+  };
+
+  return (
+    <AdminLayout title="Domain Settings" breadcrumb="Admin / Settings / Domains">
+      <div className="mb-6 p-4 rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-900 text-sm text-amber-900 dark:text-amber-200 leading-relaxed">
+        Changing the default domain affects <strong>future batches only</strong>. Existing printed
+        QR codes keep their original permanent URLs. Adding a domain here does not purchase it or
+        configure DNS automatically—add the domain in your hosting provider and configure DNS
+        records there.
+      </div>
+
+      <div className="grid lg:grid-cols-12 gap-6">
+        <form
+          onSubmit={handleAdd}
+          className="lg:col-span-4 bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-xl p-6 space-y-4 h-fit"
+        >
+          <h2 className="text-sm font-semibold">Add custom redirect domain</h2>
+          <input
+            required
+            placeholder="tap.yourdomain.com"
+            value={hostname}
+            onChange={(e) => setHostname(e.target.value)}
+            className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-mono text-sm"
+          />
+          <textarea
+            rows={2}
+            placeholder="DNS / hosting notes"
+            value={notes}
+            onChange={(e) => setNotes(e.target.value)}
+            className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-sm"
+          />
+          <button
+            type="submit"
+            className="w-full py-2.5 rounded-lg bg-[#2563EB] text-white text-sm font-medium cursor-pointer"
+          >
+            Register Domain
+          </button>
+
+          <div className="pt-4 border-t border-slate-100 dark:border-slate-800 text-xs text-slate-500 space-y-1.5">
+            <div className="font-semibold text-slate-700 dark:text-slate-300">
+              DNS Configuration Guide
+            </div>
+            <p>1. Add your hostname in your hosting provider (Vercel, Cloud Run, etc.).</p>
+            <p>2. Point a CNAME (subdomain) or A/AAAA record (apex) per your host instructions.</p>
+            <p>3. Confirm HTTPS TLS certificate provisioning completes before printing.</p>
+          </div>
+        </form>
+
+        <div className="lg:col-span-8 bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-xl divide-y divide-slate-100 dark:divide-slate-800">
+          {domains.length === 0 ? (
+            <div className="p-8 text-sm text-slate-500 text-center">
+              Currently using application host <span className="font-mono">{window.location.host}</span>.
+              Add a custom domain to configure future batches.
+            </div>
+          ) : (
+            domains.map((d) => {
+              const count = products.filter((p) => p.domainId === d.id || p.hostname === d.hostname).length;
+              return (
+                <div key={d.id} className="p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                  <div>
+                    <div className="font-mono font-medium text-sm">{d.hostname}</div>
+                    <div className="text-xs text-slate-500 mt-1">
+                      Verification: {d.verificationStatus} · HTTPS: {d.httpsStatus || 'pending'} ·{' '}
+                      {count} products
+                    </div>
+                  </div>
+                  {d.isDefault ? (
+                    <span className="text-xs font-medium text-emerald-700 dark:text-emerald-400">
+                      Default for new batches
+                    </span>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        adminUser &&
+                        setDefaultDomain(d.id, adminUser.uid).then(() => {
+                          notify('Default domain updated.', 'success');
+                          load();
+                        })
+                      }
+                      className="px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-medium cursor-pointer"
+                    >
+                      Set as default
+                    </button>
+                  )}
+                </div>
+              );
+            })
+          )}
+        </div>
+      </div>
+    </AdminLayout>
+  );
+}
+
+// 6. Audit Logs & Moderation
+export function AdminAuditLogsPage() {
+  const [logs, setLogs] = useState<AuditLogEntry[]>([]);
+  useEffect(() => {
+    listAuditLogs().then(setLogs);
+  }, []);
+
+  return (
+    <AdminLayout title="Audit Logs" breadcrumb="Admin / Audit Logs">
+      <div className="bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-xl overflow-x-auto">
+        <table className="w-full text-sm text-left">
+          <thead className="border-b border-slate-200 dark:border-slate-800 text-xs text-slate-500">
+            <tr>
+              <th className="py-3 px-4 font-medium">Timestamp</th>
+              <th className="py-3 px-4 font-medium">Actor</th>
+              <th className="py-3 px-4 font-medium">Action</th>
+              <th className="py-3 px-4 font-medium">Entity</th>
+              <th className="py-3 px-4 font-medium">Summary</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+            {logs.length === 0 ? (
+              <tr>
+                <td colSpan={5} className="py-10 text-center text-slate-500">
+                  No audit events logged yet.
+                </td>
+              </tr>
+            ) : (
+              logs.map((l, i) => (
+                <tr key={l.id ?? i}>
+                  <td className="py-3 px-4 text-xs text-slate-500 tabular-nums whitespace-nowrap">
+                    {new Date(l.createdAt).toLocaleString()}
+                  </td>
+                  <td className="py-3 px-4 text-xs capitalize">{l.actorType}</td>
+                  <td className="py-3 px-4 font-mono text-xs">{l.action}</td>
+                  <td className="py-3 px-4 font-mono text-xs">{l.entityId}</td>
+                  <td className="py-3 px-4 text-xs text-slate-700 dark:text-slate-300">{l.summary}</td>
+                </tr>
+              ))
+            )}
+          </tbody>
+        </table>
+      </div>
+    </AdminLayout>
+  );
+}
+
+// 7. Platform Settings + Abuse Reports & Support Tickets
+export function AdminSettingsPage() {
+  const { adminUser } = useAuth();
+  const { notify } = useToast();
+  const [settings, setSettings] = useState<PlatformSettings | null>(null);
+  const [reports, setReports] = useState<AbuseReport[]>([]);
+  const [tickets, setTickets] = useState<SupportTicket[]>([]);
+
+  useEffect(() => {
+    Promise.all([getPublicSettings(), listAbuseReports(), listSupportTickets()]).then(
+      ([s, r, t]) => {
+        setSettings(s);
+        setReports(r);
+        setTickets(t);
+      }
+    );
+  }, []);
+
+  const handleSave = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!adminUser || !settings) return;
+    await savePublicSettings(settings, adminUser.uid);
+    notify('Platform settings saved.', 'success');
+  };
+
+  return (
+    <AdminLayout title="Settings" breadcrumb="Admin / Settings">
+      <div className="space-y-8">
+        {settings && (
+          <form
+            onSubmit={handleSave}
+            className="max-w-2xl bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-xl p-6 space-y-4"
+          >
+            <h2 className="text-sm font-semibold">Support contact & QR defaults</h2>
+            <div className="grid sm:grid-cols-2 gap-4">
+              <div>
+                <label htmlFor="set-email" className="block text-xs text-slate-500 mb-1">
+                  Support email
+                </label>
+                <input
+                  id="set-email"
+                  type="email"
+                  value={settings.supportEmail || ''}
+                  onChange={(e) => setSettings({ ...settings, supportEmail: e.target.value })}
+                  className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-sm"
+                />
+              </div>
+              <div>
+                <label htmlFor="set-phone" className="block text-xs text-slate-500 mb-1">
+                  Support phone
+                </label>
+                <input
+                  id="set-phone"
+                  value={settings.supportPhone || ''}
+                  onChange={(e) => setSettings({ ...settings, supportPhone: e.target.value })}
+                  className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-sm"
+                />
+              </div>
+            </div>
+            <div className="grid sm:grid-cols-2 gap-4">
+              <div>
+                <label htmlFor="set-wa" className="block text-xs text-slate-500 mb-1">
+                  WhatsApp number
+                </label>
+                <input
+                  id="set-wa"
+                  value={settings.supportWhatsapp || ''}
+                  onChange={(e) => setSettings({ ...settings, supportWhatsapp: e.target.value })}
+                  className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-sm"
+                />
+              </div>
+              <div>
+                <label htmlFor="set-ec" className="block text-xs text-slate-500 mb-1">
+                  Default QR error correction
+                </label>
+                <select
+                  id="set-ec"
+                  value={settings.defaultQrEc || 'M'}
+                  onChange={(e) =>
+                    setSettings({ ...settings, defaultQrEc: e.target.value as QrErrorCorrection })
+                  }
+                  className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-sm"
+                >
+                  <option value="L">L (7%)</option>
+                  <option value="M">M (15% recommended)</option>
+                  <option value="Q">Q (25%)</option>
+                  <option value="H">H (30% for logos)</option>
+                </select>
+              </div>
+            </div>
+            <button
+              type="submit"
+              className="px-5 py-2.5 rounded-lg bg-[#2563EB] text-white text-sm font-medium cursor-pointer"
+            >
+              Save Settings
+            </button>
+          </form>
+        )}
+
+        <div className="grid lg:grid-cols-2 gap-6">
+          <div className="bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-xl p-6">
+            <h2 className="text-sm font-semibold mb-4">Abuse reports ({reports.length})</h2>
+            {reports.length === 0 ? (
+              <p className="text-xs text-slate-500">No abuse reports submitted.</p>
+            ) : (
+              <div className="space-y-3">
+                {reports.map((r) => (
+                  <div key={r.id} className="p-3 rounded-lg border border-slate-200 dark:border-slate-800 text-xs space-y-1">
+                    <div className="flex justify-between">
+                      <Link to={`/admin/products/${r.cardCode}`} className="font-mono font-semibold text-[#2563EB]">
+                        {r.cardCode}
+                      </Link>
+                      <span className="capitalize text-slate-500">{r.status}</span>
+                    </div>
+                    <div className="font-medium">{r.reason}</div>
+                    <p className="text-slate-600 dark:text-slate-400">{r.details}</p>
+                    {r.id && r.status !== 'resolved' && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          updateAbuseReportStatus(r.id!, 'resolved').then(() =>
+                            setReports((prev) =>
+                              prev.map((x) => (x.id === r.id ? { ...x, status: 'resolved' } : x))
+                            )
+                          )
+                        }
+                        className="text-[#2563EB] hover:underline pt-1 cursor-pointer"
+                      >
+                        Mark resolved
+                      </button>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          <div className="bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-xl p-6">
+            <h2 className="text-sm font-semibold mb-4">Support inquiries ({tickets.length})</h2>
+            {tickets.length === 0 ? (
+              <p className="text-xs text-slate-500">No support inquiries submitted.</p>
+            ) : (
+              <div className="space-y-3">
+                {tickets.map((t) => (
+                  <div key={t.id} className="p-3 rounded-lg border border-slate-200 dark:border-slate-800 text-xs space-y-1">
+                    <div className="flex justify-between">
+                      <span className="font-medium">{t.subject}</span>
+                      <span className="capitalize text-slate-500">{t.status}</span>
+                    </div>
+                    <div className="text-slate-500">
+                      {t.name} · {t.email} {t.cardCode ? `· ${t.cardCode}` : ''}
+                    </div>
+                    <p className="text-slate-600 dark:text-slate-400">{t.message}</p>
+                    {t.id && t.status !== 'closed' && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          updateSupportTicketStatus(t.id!, 'closed').then(() =>
+                            setTickets((prev) =>
+                              prev.map((x) => (x.id === t.id ? { ...x, status: 'closed' } : x))
+                            )
+                          )
+                        }
+                        className="text-[#2563EB] hover:underline pt-1 cursor-pointer"
+                      >
+                        Mark closed
+                      </button>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+    </AdminLayout>
+  );
+}

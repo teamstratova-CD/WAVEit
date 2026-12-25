@@ -1,0 +1,339 @@
+{
+  "entities": {
+    "AdminUser": {
+      "title": "AdminUser",
+      "description": "Authorized platform administrator record.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "maxLength": 254 },
+        "fullName": { "type": "string", "maxLength": 120 },
+        "role": { "type": "string", "enum": ["super_admin", "admin", "operator"] },
+        "status": { "type": "string", "enum": ["active", "disabled"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "fullName", "role", "status", "createdAt"]
+    },
+    "AdminCommand": {
+      "title": "AdminCommand",
+      "description": "Write-only authorization proof for password-authenticated admin mutations.",
+      "type": "object",
+      "properties": {
+        "actionId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "adminToken": { "type": "string", "maxLength": 64, "pattern": "^[a-f0-9]{64}$" },
+        "actionType": { "type": "string", "maxLength": 80 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["actionId", "adminToken", "actionType", "createdAt"]
+    },
+    "PlatformSetting": {
+      "title": "PlatformSetting",
+      "description": "Public or platform configuration entry.",
+      "type": "object",
+      "properties": {
+        "settingKey": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "supportEmail": { "type": "string", "maxLength": 254 },
+        "supportPhone": { "type": "string", "maxLength": 60 },
+        "supportWhatsapp": { "type": "string", "maxLength": 60 },
+        "brandName": { "type": "string", "maxLength": 80 },
+        "tagline": { "type": "string", "maxLength": 160 },
+        "timezone": { "type": "string", "maxLength": 80 },
+        "defaultQrSize": { "type": "number" },
+        "defaultQrFg": { "type": "string", "maxLength": 16 },
+        "defaultQrBg": { "type": "string", "maxLength": 16 },
+        "defaultQrEc": { "type": "string", "enum": ["L", "M", "Q", "H"] },
+        "defaultQrMargin": { "type": "number" },
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "updatedBy": { "type": "string", "maxLength": 128 }
+      },
+      "required": ["settingKey", "updatedAt"]
+    },
+    "ProductType": {
+      "title": "ProductType",
+      "description": "Supported smart product category.",
+      "type": "object",
+      "properties": {
+        "slug": { "type": "string", "maxLength": 64, "pattern": "^[a-z0-9\\-]+$" },
+        "name": { "type": "string", "maxLength": 120 },
+        "description": { "type": "string", "maxLength": 400 },
+        "defaultDimensions": { "type": "string", "maxLength": 80 },
+        "nfcCompatible": { "type": "boolean" },
+        "isActive": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["slug", "name", "description", "isActive", "createdAt", "updatedAt"]
+    },
+    "DomainConfig": {
+      "title": "DomainConfig",
+      "description": "Configured public redirect domain.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "hostname": { "type": "string", "maxLength": 253 },
+        "protocol": { "type": "string", "enum": ["https", "http"] },
+        "verificationStatus": { "type": "string", "enum": ["pending", "verified", "failed"] },
+        "httpsStatus": { "type": "string", "enum": ["pending", "active", "unverified"] },
+        "isDefault": { "type": "boolean" },
+        "isActive": { "type": "boolean" },
+        "notes": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "verifiedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "hostname", "protocol", "verificationStatus", "isDefault", "isActive", "createdAt"]
+    },
+    "Batch": {
+      "title": "Batch",
+      "description": "Manufacturing batch of QR/NFC products.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "batchCode": { "type": "string", "maxLength": 64 },
+        "batchName": { "type": "string", "maxLength": 140 },
+        "productTypeSlug": { "type": "string", "maxLength": 64 },
+        "productTypeName": { "type": "string", "maxLength": 120 },
+        "prefix": { "type": "string", "maxLength": 12 },
+        "domainId": { "type": "string", "maxLength": 128 },
+        "hostname": { "type": "string", "maxLength": 253 },
+        "requestedQuantity": { "type": "number" },
+        "generatedQuantity": { "type": "number" },
+        "generationStatus": { "type": "string", "enum": ["generating", "completed", "failed"] },
+        "manufacturingReference": { "type": "string", "maxLength": 120 },
+        "notes": { "type": "string", "maxLength": 1000 },
+        "idempotencyKey": { "type": "string", "maxLength": 128 },
+        "archivedAt": { "type": "string", "format": "date-time" },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "batchCode", "batchName", "productTypeSlug", "requestedQuantity", "generatedQuantity", "generationStatus", "createdBy", "createdAt", "updatedAt"]
+    },
+    "Card": {
+      "title": "Card",
+      "description": "Admin manufacturing record for an individual WAVEit product.",
+      "type": "object",
+      "properties": {
+        "cardCode": { "type": "string", "maxLength": 32, "pattern": "^[A-Z0-9\\-]+$" },
+        "batchId": { "type": "string", "maxLength": 128 },
+        "batchName": { "type": "string", "maxLength": 140 },
+        "productTypeSlug": { "type": "string", "maxLength": 64 },
+        "productTypeName": { "type": "string", "maxLength": 120 },
+        "domainId": { "type": "string", "maxLength": 128 },
+        "hostname": { "type": "string", "maxLength": 253 },
+        "permanentUrl": { "type": "string", "maxLength": 512 },
+        "customerId": { "type": "string", "maxLength": 128 },
+        "customerName": { "type": "string", "maxLength": 140 },
+        "nfcStatus": { "type": "string", "enum": ["not_programmed", "programmed", "tested", "locked"] },
+        "keyIssuedAt": { "type": "string", "format": "date-time" },
+        "keyReplacedCount": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["cardCode", "batchId", "productTypeSlug", "permanentUrl", "nfcStatus", "createdAt", "updatedAt"]
+    },
+    "PublicRedirect": {
+      "title": "PublicRedirect",
+      "description": "Minimal public lookup document for QR/NFC redirects without PII or secrets.",
+      "type": "object",
+      "properties": {
+        "cardCode": { "type": "string", "maxLength": 32, "pattern": "^[A-Z0-9\\-]+$" },
+        "cardStatus": { "type": "string", "enum": ["unactivated", "active", "suspended", "retired"] },
+        "destinationUrl": { "type": "string", "maxLength": 2048 },
+        "destinationType": { "type": "string", "maxLength": 60 },
+        "productTypeName": { "type": "string", "maxLength": 120 },
+        "permanentUrl": { "type": "string", "maxLength": 512 },
+        "scanCount": { "type": "number" },
+        "lastActionId": { "type": "string", "maxLength": 128 },
+        "activatedAt": { "type": "string", "format": "date-time" },
+        "lastDestinationUpdateAt": { "type": "string", "format": "date-time" },
+        "suspendedAt": { "type": "string", "format": "date-time" },
+        "retiredAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["cardCode", "cardStatus", "destinationUrl", "productTypeName", "permanentUrl", "scanCount", "updatedAt"]
+    },
+    "ActivationLock": {
+      "title": "ActivationLock",
+      "description": "Hashed single-use activation key record keyed by SHA-256 hash of cardCode:key.",
+      "type": "object",
+      "properties": {
+        "keyHash": { "type": "string", "maxLength": 64, "pattern": "^[a-f0-9]{64}$" },
+        "cardCode": { "type": "string", "maxLength": 32, "pattern": "^[A-Z0-9\\-]+$" },
+        "batchId": { "type": "string", "maxLength": 128 },
+        "keyStatus": { "type": "string", "enum": ["unused", "consumed", "revoked"] },
+        "keyHint": { "type": "string", "maxLength": 12 },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "consumedAt": { "type": "string", "format": "date-time" },
+        "revokedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["keyHash", "cardCode", "batchId", "keyStatus", "createdBy", "createdAt"]
+    },
+    "CardAuthProof": {
+      "title": "CardAuthProof",
+      "description": "Admin-only credential verifier hash for a card owner.",
+      "type": "object",
+      "properties": {
+        "cardCode": { "type": "string", "maxLength": 32 },
+        "credentialHash": { "type": "string", "maxLength": 64, "pattern": "^[a-f0-9]{64}$" },
+        "hasRecoveryEmail": { "type": "boolean" },
+        "recoveryEmailMasked": { "type": "string", "maxLength": 120 },
+        "passwordUpdatedAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["cardCode", "credentialHash", "hasRecoveryEmail", "passwordUpdatedAt", "createdAt"]
+    },
+    "OwnerVault": {
+      "title": "OwnerVault",
+      "description": "Private card-owner workspace keyed by derived credential hash.",
+      "type": "object",
+      "properties": {
+        "vaultId": { "type": "string", "maxLength": 64, "pattern": "^[a-f0-9]{64}$" },
+        "cardCode": { "type": "string", "maxLength": 32 },
+        "productTypeName": { "type": "string", "maxLength": 120 },
+        "permanentUrl": { "type": "string", "maxLength": 512 },
+        "destinationUrl": { "type": "string", "maxLength": 2048 },
+        "destinationType": { "type": "string", "maxLength": 60 },
+        "recoveryEmailMasked": { "type": "string", "maxLength": 120 },
+        "history": { "type": "array" },
+        "activatedAt": { "type": "string", "format": "date-time" },
+        "lastDestinationUpdateAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["vaultId", "cardCode", "destinationUrl", "updatedAt"]
+    },
+    "OwnerCommand": {
+      "title": "OwnerCommand",
+      "description": "Write-only authorization proof for atomic card owner updates.",
+      "type": "object",
+      "properties": {
+        "actionId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "cardCode": { "type": "string", "maxLength": 32 },
+        "actionType": { "type": "string", "enum": ["activate", "update_destination", "change_password"] },
+        "keyHash": { "type": "string", "maxLength": 64 },
+        "authProof": { "type": "string", "maxLength": 64 },
+        "newCredentialHash": { "type": "string", "maxLength": 64 },
+        "newDestinationUrl": { "type": "string", "maxLength": 2048 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["actionId", "cardCode", "actionType", "createdAt"]
+    },
+    "Customer": {
+      "title": "Customer",
+      "description": "Customer record managed by administrators.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "customerName": { "type": "string", "maxLength": 140 },
+        "businessName": { "type": "string", "maxLength": 160 },
+        "email": { "type": "string", "maxLength": 254 },
+        "emailVerified": { "type": "boolean" },
+        "phone": { "type": "string", "maxLength": 60 },
+        "notes": { "type": "string", "maxLength": 800 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "customerName", "createdAt", "updatedAt"]
+    },
+    "ScanEvent": {
+      "title": "ScanEvent",
+      "description": "Lightweight non-PII public scan record.",
+      "type": "object",
+      "properties": {
+        "cardCode": { "type": "string", "maxLength": 32 },
+        "source": { "type": "string", "enum": ["qr", "nfc", "direct"] },
+        "deviceCategory": { "type": "string", "enum": ["mobile", "tablet", "desktop", "unknown"] },
+        "browserCategory": { "type": "string", "maxLength": 40 },
+        "referrer": { "type": "string", "maxLength": 256 },
+        "destinationSnapshot": { "type": "string", "maxLength": 2048 },
+        "scannedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["cardCode", "source", "deviceCategory", "browserCategory", "destinationSnapshot", "scannedAt"]
+    },
+    "DestinationHistory": {
+      "title": "DestinationHistory",
+      "description": "Audit log of destination URL changes.",
+      "type": "object",
+      "properties": {
+        "cardCode": { "type": "string", "maxLength": 32 },
+        "previousDestination": { "type": "string", "maxLength": 2048 },
+        "newDestination": { "type": "string", "maxLength": 2048 },
+        "changedByType": { "type": "string", "enum": ["owner", "admin"] },
+        "changedById": { "type": "string", "maxLength": 128 },
+        "changedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["cardCode", "previousDestination", "newDestination", "changedByType", "changedById", "changedAt"]
+    },
+    "AuditLog": {
+      "title": "AuditLog",
+      "description": "Immutable safe audit trail event.",
+      "type": "object",
+      "properties": {
+        "actorType": { "type": "string", "enum": ["admin", "owner", "system"] },
+        "actorId": { "type": "string", "maxLength": 128 },
+        "action": { "type": "string", "maxLength": 80 },
+        "entityType": { "type": "string", "maxLength": 60 },
+        "entityId": { "type": "string", "maxLength": 128 },
+        "summary": { "type": "string", "maxLength": 320 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["actorType", "actorId", "action", "entityType", "entityId", "summary", "createdAt"]
+    },
+    "AbuseReport": {
+      "title": "AbuseReport",
+      "description": "Public report of suspicious or malicious product destinations.",
+      "type": "object",
+      "properties": {
+        "cardCode": { "type": "string", "maxLength": 32 },
+        "reason": { "type": "string", "maxLength": 100 },
+        "details": { "type": "string", "maxLength": 1200 },
+        "reporterEmail": { "type": "string", "maxLength": 254 },
+        "status": { "type": "string", "enum": ["open", "reviewed", "resolved"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["cardCode", "reason", "details", "status", "createdAt"]
+    },
+    "SupportTicket": {
+      "title": "SupportTicket",
+      "description": "Customer support inquiry submitted through the support form.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "maxLength": 120 },
+        "email": { "type": "string", "maxLength": 254 },
+        "cardCode": { "type": "string", "maxLength": 32 },
+        "subject": { "type": "string", "maxLength": 160 },
+        "message": { "type": "string", "maxLength": 1500 },
+        "status": { "type": "string", "enum": ["open", "closed"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "email", "subject", "message", "status", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/admins/{uid}": { "schema": { "$ref": "#/entities/AdminUser" }, "description": "Authorized admin accounts." },
+    "/platform_settings/{settingKey}": { "schema": { "$ref": "#/entities/PlatformSetting" }, "description": "Platform configuration and support info." },
+    "/product_types/{slug}": { "schema": { "$ref": "#/entities/ProductType" }, "description": "Smart product categories." },
+    "/domains/{domainId}": { "schema": { "$ref": "#/entities/DomainConfig" }, "description": "Configured public redirect domains." },
+    "/batches/{batchId}": { "schema": { "$ref": "#/entities/Batch" }, "description": "Manufacturing batches." },
+    "/cards/{cardCode}": { "schema": { "$ref": "#/entities/Card" }, "description": "Manufacturing product records (admin only)." },
+    "/public_redirects/{cardCode}": { "schema": { "$ref": "#/entities/PublicRedirect" }, "description": "Minimal public redirect state without PII or secrets." },
+    "/activation_locks/{keyHash}": { "schema": { "$ref": "#/entities/ActivationLock" }, "description": "Hashed single-use activation keys." },
+    "/card_auth_proofs/{cardCode}": { "schema": { "$ref": "#/entities/CardAuthProof" }, "description": "Hashed card owner credentials (admin only read)." },
+    "/owner_vaults/{vaultId}": { "schema": { "$ref": "#/entities/OwnerVault" }, "description": "Secret-hash-keyed card owner portal state." },
+    "/owner_commands/{actionId}": { "schema": { "$ref": "#/entities/OwnerCommand" }, "description": "Write-only proof docs for atomic owner transitions." },
+    "/customers/{customerId}": { "schema": { "$ref": "#/entities/Customer" }, "description": "Customer profiles (admin only)." },
+    "/scan_events/{eventId}": { "schema": { "$ref": "#/entities/ScanEvent" }, "description": "Lightweight public scan analytics events." },
+    "/destination_history/{historyId}": { "schema": { "$ref": "#/entities/DestinationHistory" }, "description": "Destination change audit records." },
+    "/audit_logs/{logId}": { "schema": { "$ref": "#/entities/AuditLog" }, "description": "Safe immutable audit logs." },
+    "/abuse_reports/{reportId}": { "schema": { "$ref": "#/entities/AbuseReport" }, "description": "Public abuse reports." },
+    "/support_tickets/{ticketId}": { "schema": { "$ref": "#/entities/SupportTicket" }, "description": "Customer support inquiries." },
+    "/admin_commands/{actionId}": { "schema": { "$ref": "#/entities/AdminCommand" }, "description": "Write-only proof docs for password-authenticated admin writes." },
+    "/admin_workspace/{adminToken}/batches/{batchId}": { "schema": { "$ref": "#/entities/Batch" }, "description": "Admin workspace manufacturing batches." },
+    "/admin_workspace/{adminToken}/cards/{cardCode}": { "schema": { "$ref": "#/entities/Card" }, "description": "Admin workspace manufacturing product records." },
+    "/admin_workspace/{adminToken}/activation_locks/{keyHash}": { "schema": { "$ref": "#/entities/ActivationLock" }, "description": "Admin workspace activation lock metadata mirror." },
+    "/admin_workspace/{adminToken}/customers/{customerId}": { "schema": { "$ref": "#/entities/Customer" }, "description": "Admin workspace customer records." },
+    "/admin_workspace/{adminToken}/domains/{domainId}": { "schema": { "$ref": "#/entities/DomainConfig" }, "description": "Admin workspace configured redirect domains." },
+    "/admin_workspace/{adminToken}/destination_history/{historyId}": { "schema": { "$ref": "#/entities/DestinationHistory" }, "description": "Admin workspace destination change audit records." },
+    "/admin_workspace/{adminToken}/audit_logs/{logId}": { "schema": { "$ref": "#/entities/AuditLog" }, "description": "Admin workspace immutable audit logs." }
+  }
+}

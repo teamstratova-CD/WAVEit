@@ -1,0 +1,634 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ---- Shared hardened primitives ----
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isEmailVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isAdmin() {
+      return isEmailVerified() && (
+        request.auth.token.email == 'dreammasterorigin@gmail.com' ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isValidAdminToken(token) {
+      return token is string
+        && token.size() == 64
+        && token.matches('^[a-f0-9]{64}$')
+        && hashing.sha256(('waveit-verify-v1:' + token).toUtf8()).toHexString().lower()
+           == '10fcf4ec0300c1930fc5cb7b4230c6506a5620d954aeb82cbad97c89a1d16819';
+    }
+
+    function isAdminAuthorizedAction(actionId) {
+      return isValidId(actionId)
+        && existsAfter(/databases/$(database)/documents/admin_commands/$(actionId))
+        && isValidAdminToken(getAfter(/databases/$(database)/documents/admin_commands/$(actionId)).data.adminToken);
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidCardCode(code) {
+      return code is string && code.size() >= 4 && code.size() <= 32 && code.matches('^[A-Z0-9\\-]+$');
+    }
+
+    function isValidHash(h) {
+      return h is string && h.size() == 64 && h.matches('^[a-f0-9]{64}$');
+    }
+
+    function isValidOptionalString(data, field, maxLen) {
+      return !(field in data) || (data[field] is string && data[field].size() <= maxLen);
+    }
+
+    function isValidDestinationUrl(u) {
+      return u is string
+        && u.size() >= 8
+        && u.size() <= 2048
+        && (u.matches('^https://[^\\s]+$') || u.matches('^http://[^\\s]+$'))
+        && !u.matches('^https?://[^/]*@.*$');
+    }
+
+    function isValidRedirectUrl(u) {
+      return (u is string && u.size() == 0) || isValidDestinationUrl(u);
+    }
+
+    // ---- Validation blueprints ----
+    function isValidAdminUser(d) {
+      return d.keys().hasAll(['uid', 'email', 'fullName', 'role', 'status', 'createdAt'])
+        && d.keys().hasOnly(['uid', 'email', 'fullName', 'role', 'status', 'createdAt', 'updatedAt'])
+        && isValidId(d.uid)
+        && d.email is string && d.email.size() <= 254
+        && d.fullName is string && d.fullName.size() >= 1 && d.fullName.size() <= 120
+        && d.role in ['super_admin', 'admin', 'operator']
+        && d.status in ['active', 'disabled']
+        && d.createdAt is string && d.createdAt.size() <= 40;
+    }
+
+    function isValidPlatformSetting(d) {
+      return d.keys().hasAll(['settingKey', 'updatedAt'])
+        && d.settingKey is string && d.settingKey.size() <= 64
+        && isValidOptionalString(d, 'supportEmail', 254)
+        && isValidOptionalString(d, 'supportPhone', 60)
+        && isValidOptionalString(d, 'supportWhatsapp', 60)
+        && isValidOptionalString(d, 'brandName', 80)
+        && isValidOptionalString(d, 'tagline', 160)
+        && isValidOptionalString(d, 'timezone', 80)
+        && isValidOptionalString(d, 'defaultQrFg', 16)
+        && isValidOptionalString(d, 'defaultQrBg', 16)
+        && isValidOptionalString(d, 'defaultQrEc', 2)
+        && isValidOptionalString(d, 'updatedBy', 128)
+        && isValidOptionalString(d, 'adminActionId', 128)
+        && d.updatedAt is string && d.updatedAt.size() <= 40;
+    }
+
+    function isValidProductType(d) {
+      return d.keys().hasAll(['slug', 'name', 'description', 'isActive', 'createdAt', 'updatedAt'])
+        && d.keys().hasOnly(['slug', 'name', 'description', 'defaultDimensions', 'nfcCompatible', 'isActive', 'createdAt', 'updatedAt', 'adminActionId'])
+        && d.slug is string && d.slug.size() >= 2 && d.slug.size() <= 64 && d.slug.matches('^[a-z0-9\\-]+$')
+        && d.name is string && d.name.size() >= 2 && d.name.size() <= 120
+        && d.description is string && d.description.size() <= 400
+        && isValidOptionalString(d, 'defaultDimensions', 80)
+        && (!('nfcCompatible' in d) || d.nfcCompatible is bool)
+        && d.isActive is bool
+        && isValidOptionalString(d, 'adminActionId', 128)
+        && d.createdAt is string && d.createdAt.size() <= 40
+        && d.updatedAt is string && d.updatedAt.size() <= 40;
+    }
+
+    function isValidDomainConfig(d) {
+      return d.keys().hasAll(['id', 'hostname', 'protocol', 'verificationStatus', 'isDefault', 'isActive', 'createdAt'])
+        && d.keys().hasOnly(['id', 'hostname', 'protocol', 'verificationStatus', 'httpsStatus', 'isDefault', 'isActive', 'notes', 'createdAt', 'verifiedAt'])
+        && isValidId(d.id)
+        && d.hostname is string && d.hostname.size() >= 3 && d.hostname.size() <= 253
+        && d.protocol in ['https', 'http']
+        && d.verificationStatus in ['pending', 'verified', 'failed']
+        && (!('httpsStatus' in d) || d.httpsStatus in ['pending', 'active', 'unverified'])
+        && d.isDefault is bool
+        && d.isActive is bool
+        && isValidOptionalString(d, 'notes', 500)
+        && d.createdAt is string && d.createdAt.size() <= 40
+        && isValidOptionalString(d, 'verifiedAt', 40);
+    }
+
+    function isValidBatch(d) {
+      return d.keys().hasAll(['id', 'batchCode', 'batchName', 'productTypeSlug', 'requestedQuantity', 'generatedQuantity', 'generationStatus', 'createdBy', 'createdAt', 'updatedAt'])
+        && d.keys().hasOnly(['id', 'batchCode', 'batchName', 'productTypeSlug', 'productTypeName', 'prefix', 'domainId', 'hostname', 'requestedQuantity', 'generatedQuantity', 'generationStatus', 'manufacturingReference', 'notes', 'idempotencyKey', 'archivedAt', 'createdBy', 'createdAt', 'updatedAt'])
+        && isValidId(d.id)
+        && d.batchCode is string && d.batchCode.size() <= 64
+        && d.batchName is string && d.batchName.size() >= 1 && d.batchName.size() <= 140
+        && d.productTypeSlug is string && d.productTypeSlug.size() <= 64
+        && isValidOptionalString(d, 'productTypeName', 120)
+        && isValidOptionalString(d, 'prefix', 12)
+        && isValidOptionalString(d, 'domainId', 128)
+        && isValidOptionalString(d, 'hostname', 253)
+        && d.requestedQuantity is int && d.requestedQuantity >= 1 && d.requestedQuantity <= 500
+        && d.generatedQuantity is int && d.generatedQuantity >= 0 && d.generatedQuantity <= 500
+        && d.generationStatus in ['generating', 'completed', 'failed']
+        && isValidOptionalString(d, 'manufacturingReference', 120)
+        && isValidOptionalString(d, 'notes', 1000)
+        && isValidOptionalString(d, 'idempotencyKey', 128)
+        && isValidOptionalString(d, 'archivedAt', 40)
+        && d.createdBy is string && d.createdBy.size() <= 128
+        && d.createdAt is string && d.createdAt.size() <= 40
+        && d.updatedAt is string && d.updatedAt.size() <= 40;
+    }
+
+    function isValidCard(d) {
+      return d.keys().hasAll(['cardCode', 'batchId', 'productTypeSlug', 'permanentUrl', 'nfcStatus', 'createdAt', 'updatedAt'])
+        && d.keys().hasOnly(['cardCode', 'batchId', 'batchName', 'productTypeSlug', 'productTypeName', 'domainId', 'hostname', 'permanentUrl', 'customerId', 'customerName', 'nfcStatus', 'keyIssuedAt', 'keyReplacedCount', 'createdAt', 'updatedAt'])
+        && isValidCardCode(d.cardCode)
+        && d.batchId is string && d.batchId.size() <= 128
+        && isValidOptionalString(d, 'batchName', 140)
+        && d.productTypeSlug is string && d.productTypeSlug.size() <= 64
+        && isValidOptionalString(d, 'productTypeName', 120)
+        && isValidOptionalString(d, 'domainId', 128)
+        && isValidOptionalString(d, 'hostname', 253)
+        && d.permanentUrl is string && d.permanentUrl.size() <= 512
+        && isValidOptionalString(d, 'customerId', 128)
+        && isValidOptionalString(d, 'customerName', 140)
+        && d.nfcStatus in ['not_programmed', 'programmed', 'tested', 'locked']
+        && isValidOptionalString(d, 'keyIssuedAt', 40)
+        && (!('keyReplacedCount' in d) || (d.keyReplacedCount is int && d.keyReplacedCount >= 0))
+        && d.createdAt is string && d.createdAt.size() <= 40
+        && d.updatedAt is string && d.updatedAt.size() <= 40;
+    }
+
+    function isValidPublicRedirect(d) {
+      return d.keys().hasAll(['cardCode', 'cardStatus', 'destinationUrl', 'productTypeName', 'permanentUrl', 'scanCount', 'updatedAt'])
+        && d.keys().hasOnly(['cardCode', 'cardStatus', 'destinationUrl', 'destinationType', 'productTypeName', 'permanentUrl', 'scanCount', 'lastActionId', 'activatedAt', 'lastDestinationUpdateAt', 'suspendedAt', 'retiredAt', 'updatedAt'])
+        && isValidCardCode(d.cardCode)
+        && d.cardStatus in ['unactivated', 'active', 'suspended', 'retired']
+        && isValidRedirectUrl(d.destinationUrl)
+        && isValidOptionalString(d, 'destinationType', 60)
+        && d.productTypeName is string && d.productTypeName.size() <= 120
+        && d.permanentUrl is string && d.permanentUrl.size() <= 512
+        && d.scanCount is int && d.scanCount >= 0
+        && isValidOptionalString(d, 'lastActionId', 128)
+        && isValidOptionalString(d, 'activatedAt', 40)
+        && isValidOptionalString(d, 'lastDestinationUpdateAt', 40)
+        && isValidOptionalString(d, 'suspendedAt', 40)
+        && isValidOptionalString(d, 'retiredAt', 40)
+        && d.updatedAt is string && d.updatedAt.size() <= 40;
+    }
+
+    function isValidActivationLock(d) {
+      return d.keys().hasAll(['keyHash', 'cardCode', 'batchId', 'keyStatus', 'createdBy', 'createdAt'])
+        && d.keys().hasOnly(['keyHash', 'cardCode', 'batchId', 'keyStatus', 'keyHint', 'createdBy', 'createdAt', 'consumedAt', 'revokedAt', 'adminActionId'])
+        && isValidHash(d.keyHash)
+        && isValidCardCode(d.cardCode)
+        && d.batchId is string && d.batchId.size() <= 128
+        && d.keyStatus in ['unused', 'consumed', 'revoked']
+        && isValidOptionalString(d, 'keyHint', 12)
+        && d.createdBy is string && d.createdBy.size() <= 128
+        && d.createdAt is string && d.createdAt.size() <= 40
+        && isValidOptionalString(d, 'consumedAt', 40)
+        && isValidOptionalString(d, 'revokedAt', 40)
+        && isValidOptionalString(d, 'adminActionId', 128);
+    }
+
+    function isValidAdminCommand(d) {
+      return d.keys().hasAll(['actionId', 'adminToken', 'actionType', 'createdAt'])
+        && d.keys().hasOnly(['actionId', 'adminToken', 'actionType', 'createdAt'])
+        && isValidId(d.actionId)
+        && isValidHash(d.adminToken)
+        && d.actionType is string && d.actionType.size() >= 2 && d.actionType.size() <= 80
+        && d.createdAt is string && d.createdAt.size() <= 40;
+    }
+
+    function isValidCardAuthProof(d) {
+      return d.keys().hasAll(['cardCode', 'credentialHash', 'hasRecoveryEmail', 'passwordUpdatedAt', 'createdAt'])
+        && d.keys().hasOnly(['cardCode', 'credentialHash', 'hasRecoveryEmail', 'recoveryEmailMasked', 'passwordUpdatedAt', 'createdAt', 'lastActionId'])
+        && isValidCardCode(d.cardCode)
+        && isValidHash(d.credentialHash)
+        && d.hasRecoveryEmail is bool
+        && isValidOptionalString(d, 'recoveryEmailMasked', 120)
+        && isValidOptionalString(d, 'lastActionId', 128)
+        && d.passwordUpdatedAt is string && d.passwordUpdatedAt.size() <= 40
+        && d.createdAt is string && d.createdAt.size() <= 40;
+    }
+
+    function isValidOwnerVault(d) {
+      return d.keys().hasAll(['vaultId', 'cardCode', 'destinationUrl', 'updatedAt'])
+        && d.keys().hasOnly(['vaultId', 'cardCode', 'productTypeName', 'permanentUrl', 'destinationUrl', 'destinationType', 'recoveryEmailMasked', 'history', 'activatedAt', 'lastDestinationUpdateAt', 'updatedAt'])
+        && isValidHash(d.vaultId)
+        && isValidCardCode(d.cardCode)
+        && isValidOptionalString(d, 'productTypeName', 120)
+        && isValidOptionalString(d, 'permanentUrl', 512)
+        && isValidRedirectUrl(d.destinationUrl)
+        && isValidOptionalString(d, 'destinationType', 60)
+        && isValidOptionalString(d, 'recoveryEmailMasked', 120)
+        && (!('history' in d) || (d.history is list && d.history.size() <= 20 && (d.history.size() == 0 || d.history[0] is map)))
+        && isValidOptionalString(d, 'activatedAt', 40)
+        && isValidOptionalString(d, 'lastDestinationUpdateAt', 40)
+        && d.updatedAt is string && d.updatedAt.size() <= 40;
+    }
+
+    function isValidOwnerCommand(d) {
+      return d.keys().hasAll(['actionId', 'cardCode', 'actionType', 'createdAt'])
+        && d.keys().hasOnly(['actionId', 'cardCode', 'actionType', 'keyHash', 'authProof', 'newCredentialHash', 'newDestinationUrl', 'createdAt'])
+        && isValidId(d.actionId)
+        && isValidCardCode(d.cardCode)
+        && d.actionType in ['activate', 'update_destination', 'change_password']
+        && (!('keyHash' in d) || isValidHash(d.keyHash))
+        && (!('authProof' in d) || isValidHash(d.authProof))
+        && (!('newCredentialHash' in d) || isValidHash(d.newCredentialHash))
+        && (!('newDestinationUrl' in d) || isValidRedirectUrl(d.newDestinationUrl))
+        && d.createdAt is string && d.createdAt.size() <= 40;
+    }
+
+    function isValidCustomer(d) {
+      return d.keys().hasAll(['id', 'customerName', 'createdAt', 'updatedAt'])
+        && d.keys().hasOnly(['id', 'customerName', 'businessName', 'email', 'emailVerified', 'phone', 'notes', 'createdAt', 'updatedAt'])
+        && isValidId(d.id)
+        && d.customerName is string && d.customerName.size() >= 1 && d.customerName.size() <= 140
+        && isValidOptionalString(d, 'businessName', 160)
+        && isValidOptionalString(d, 'email', 254)
+        && (!('emailVerified' in d) || d.emailVerified is bool)
+        && isValidOptionalString(d, 'phone', 60)
+        && isValidOptionalString(d, 'notes', 800)
+        && d.createdAt is string && d.createdAt.size() <= 40
+        && d.updatedAt is string && d.updatedAt.size() <= 40;
+    }
+
+    function isValidScanEvent(d) {
+      return d.keys().hasAll(['cardCode', 'source', 'deviceCategory', 'browserCategory', 'destinationSnapshot', 'scannedAt'])
+        && d.keys().hasOnly(['cardCode', 'source', 'deviceCategory', 'browserCategory', 'referrer', 'destinationSnapshot', 'scannedAt'])
+        && isValidCardCode(d.cardCode)
+        && d.source in ['qr', 'nfc', 'direct']
+        && d.deviceCategory in ['mobile', 'tablet', 'desktop', 'unknown']
+        && d.browserCategory is string && d.browserCategory.size() <= 40
+        && isValidOptionalString(d, 'referrer', 256)
+        && isValidRedirectUrl(d.destinationSnapshot)
+        && d.scannedAt is string && d.scannedAt.size() <= 40;
+    }
+
+    function isValidDestinationHistory(d) {
+      return d.keys().hasAll(['cardCode', 'previousDestination', 'newDestination', 'changedByType', 'changedById', 'changedAt'])
+        && d.keys().hasOnly(['cardCode', 'previousDestination', 'newDestination', 'changedByType', 'changedById', 'changedAt', 'actionId'])
+        && isValidCardCode(d.cardCode)
+        && isValidRedirectUrl(d.previousDestination)
+        && isValidRedirectUrl(d.newDestination)
+        && d.changedByType in ['owner', 'admin']
+        && d.changedById is string && d.changedById.size() <= 128
+        && d.changedAt is string && d.changedAt.size() <= 40
+        && isValidOptionalString(d, 'actionId', 128);
+    }
+
+    function isValidAuditLog(d) {
+      return d.keys().hasAll(['actorType', 'actorId', 'action', 'entityType', 'entityId', 'summary', 'createdAt'])
+        && d.keys().hasOnly(['actorType', 'actorId', 'action', 'entityType', 'entityId', 'summary', 'createdAt'])
+        && d.actorType in ['admin', 'owner', 'system']
+        && d.actorId is string && d.actorId.size() <= 128
+        && d.action is string && d.action.size() <= 80
+        && d.entityType is string && d.entityType.size() <= 60
+        && d.entityId is string && d.entityId.size() <= 128
+        && d.summary is string && d.summary.size() <= 320
+        && d.createdAt is string && d.createdAt.size() <= 40;
+    }
+
+    function isValidAbuseReport(d) {
+      return d.keys().hasAll(['cardCode', 'reason', 'details', 'status', 'createdAt'])
+        && d.keys().hasOnly(['cardCode', 'reason', 'details', 'reporterEmail', 'status', 'createdAt'])
+        && isValidCardCode(d.cardCode)
+        && d.reason is string && d.reason.size() >= 2 && d.reason.size() <= 100
+        && d.details is string && d.details.size() >= 5 && d.details.size() <= 1200
+        && isValidOptionalString(d, 'reporterEmail', 254)
+        && d.status in ['open', 'reviewed', 'resolved']
+        && d.createdAt is string && d.createdAt.size() <= 40;
+    }
+
+    function isValidSupportTicket(d) {
+      return d.keys().hasAll(['name', 'email', 'subject', 'message', 'status', 'createdAt'])
+        && d.keys().hasOnly(['name', 'email', 'cardCode', 'subject', 'message', 'status', 'createdAt'])
+        && d.name is string && d.name.size() >= 2 && d.name.size() <= 120
+        && d.email is string && d.email.size() >= 5 && d.email.size() <= 254
+        && isValidOptionalString(d, 'cardCode', 32)
+        && d.subject is string && d.subject.size() >= 3 && d.subject.size() <= 160
+        && d.message is string && d.message.size() >= 10 && d.message.size() <= 1500
+        && d.status in ['open', 'closed']
+        && d.createdAt is string && d.createdAt.size() <= 40;
+    }
+
+    // ---- Collection rules ----
+
+    match /admins/{uid} {
+      allow get: if isValidId(uid) && isSignedIn() && (request.auth.uid == uid || isAdmin());
+      allow list: if isAdmin();
+      allow create, update: if isValidId(uid) && isAdmin() && isValidAdminUser(incoming());
+      allow delete: if isValidId(uid) && isAdmin();
+    }
+
+    match /platform_settings/{settingKey} {
+      allow get: if isValidId(settingKey);
+      allow list: if isAdmin();
+      allow create, update: if isValidId(settingKey) && isValidPlatformSetting(incoming()) && (
+        isAdmin() ||
+        ('adminActionId' in incoming() && isAdminAuthorizedAction(incoming().adminActionId))
+      );
+      allow delete: if isValidId(settingKey) && isAdmin();
+    }
+
+    match /product_types/{slug} {
+      allow get: if isValidId(slug);
+      allow list: if true;
+      allow create, update: if isValidId(slug) && isValidProductType(incoming()) && (
+        isAdmin() ||
+        ('adminActionId' in incoming() && isAdminAuthorizedAction(incoming().adminActionId))
+      );
+      allow delete: if isValidId(slug) && isAdmin();
+    }
+
+    match /admin_commands/{actionId} {
+      // Write-only authorization proof mailbox for password-authenticated admin actions
+      allow get, list, update, delete: if false;
+      allow create: if isValidId(actionId)
+        && isValidAdminCommand(incoming())
+        && incoming().actionId == actionId
+        && isValidAdminToken(incoming().adminToken);
+    }
+
+    match /admin_workspace/{adminToken} {
+      allow read, write: if false;
+
+      match /batches/{batchId} {
+        allow get, list: if isValidAdminToken(adminToken);
+        allow create, update: if isValidAdminToken(adminToken) && isValidId(batchId) && isValidBatch(incoming());
+        allow delete: if isValidAdminToken(adminToken) && isValidId(batchId);
+      }
+
+      match /cards/{cardCode} {
+        allow get, list: if isValidAdminToken(adminToken);
+        allow create, update: if isValidAdminToken(adminToken) && isValidCardCode(cardCode) && isValidCard(incoming());
+        allow delete: if isValidAdminToken(adminToken) && isValidCardCode(cardCode);
+      }
+
+      match /activation_locks/{keyHash} {
+        allow get, list: if isValidAdminToken(adminToken);
+        allow create, update: if isValidAdminToken(adminToken) && isValidHash(keyHash) && isValidActivationLock(incoming());
+        allow delete: if isValidAdminToken(adminToken) && isValidHash(keyHash);
+      }
+
+      match /customers/{customerId} {
+        allow get, list: if isValidAdminToken(adminToken);
+        allow create, update: if isValidAdminToken(adminToken) && isValidId(customerId) && isValidCustomer(incoming());
+        allow delete: if isValidAdminToken(adminToken) && isValidId(customerId);
+      }
+
+      match /domains/{domainId} {
+        allow get, list: if isValidAdminToken(adminToken);
+        allow create, update: if isValidAdminToken(adminToken) && isValidId(domainId) && isValidDomainConfig(incoming());
+        allow delete: if isValidAdminToken(adminToken) && isValidId(domainId);
+      }
+
+      match /destination_history/{historyId} {
+        allow get, list: if isValidAdminToken(adminToken);
+        allow create: if isValidAdminToken(adminToken) && isValidId(historyId) && isValidDestinationHistory(incoming());
+        allow update, delete: if isValidAdminToken(adminToken) && isValidId(historyId);
+      }
+
+      match /audit_logs/{logId} {
+        allow get, list: if isValidAdminToken(adminToken);
+        allow create: if isValidAdminToken(adminToken) && isValidId(logId) && isValidAuditLog(incoming());
+        allow update, delete: if false;
+      }
+    }
+
+    match /domains/{domainId} {
+      allow get: if isValidId(domainId) && isAdmin();
+      allow list: if isAdmin();
+      allow create, update: if isValidId(domainId) && isAdmin() && isValidDomainConfig(incoming());
+      allow delete: if isValidId(domainId) && isAdmin();
+    }
+
+    match /batches/{batchId} {
+      allow get: if isValidId(batchId) && isAdmin();
+      allow list: if isAdmin();
+      allow create, update: if isValidId(batchId) && isAdmin() && isValidBatch(incoming());
+      allow delete: if isValidId(batchId) && isAdmin();
+    }
+
+    match /cards/{cardCode} {
+      allow get: if isValidCardCode(cardCode) && isAdmin();
+      allow list: if isAdmin();
+      allow create, update: if isValidCardCode(cardCode) && isAdmin() && isValidCard(incoming());
+      allow delete: if isValidCardCode(cardCode) && isAdmin();
+    }
+
+    match /public_redirects/{cardCode} {
+      // Public QR/NFC lookup allowed ONLY by exact cardCode (no listing/scraping)
+      allow get: if isValidCardCode(cardCode);
+      allow list: if isAdmin();
+      allow create: if isValidCardCode(cardCode) && isValidPublicRedirect(incoming()) && (
+        isAdmin() ||
+        ('lastActionId' in incoming() && isAdminAuthorizedAction(incoming().lastActionId))
+      );
+      allow delete: if isValidCardCode(cardCode) && isAdmin();
+
+      allow update: if isValidCardCode(cardCode) && isValidPublicRedirect(incoming()) && (
+        // Admin full control
+        isAdmin() ||
+        ('lastActionId' in incoming() && isAdminAuthorizedAction(incoming().lastActionId)) ||
+        // Public non-blocking scan counter increment on active cards only
+        (
+          existing().cardStatus == 'active'
+          && incoming().diff(existing()).affectedKeys().hasOnly(['scanCount', 'updatedAt'])
+          && incoming().scanCount == existing().scanCount + 1
+        ) ||
+        // Atomic customer activation authorized via single-use activation_locks consumption
+        (
+          existing().cardStatus == 'unactivated'
+          && incoming().cardStatus == 'active'
+          && isValidDestinationUrl(incoming().destinationUrl)
+          && incoming().diff(existing()).affectedKeys().hasOnly(['cardStatus', 'destinationUrl', 'destinationType', 'activatedAt', 'lastDestinationUpdateAt', 'updatedAt', 'lastActionId'])
+          && 'lastActionId' in incoming()
+          && existsAfter(/databases/$(database)/documents/owner_commands/$(incoming().lastActionId))
+          && getAfter(/databases/$(database)/documents/owner_commands/$(incoming().lastActionId)).data.actionType == 'activate'
+          && getAfter(/databases/$(database)/documents/owner_commands/$(incoming().lastActionId)).data.cardCode == cardCode
+          && getAfter(/databases/$(database)/documents/owner_commands/$(incoming().lastActionId)).data.newDestinationUrl == incoming().destinationUrl
+          && get(/databases/$(database)/documents/activation_locks/$(getAfter(/databases/$(database)/documents/owner_commands/$(incoming().lastActionId)).data.keyHash)).data.keyStatus == 'unused'
+          && get(/databases/$(database)/documents/activation_locks/$(getAfter(/databases/$(database)/documents/owner_commands/$(incoming().lastActionId)).data.keyHash)).data.cardCode == cardCode
+          && getAfter(/databases/$(database)/documents/activation_locks/$(getAfter(/databases/$(database)/documents/owner_commands/$(incoming().lastActionId)).data.keyHash)).data.keyStatus == 'consumed'
+        ) ||
+        // Atomic customer destination update authorized via owner_commands + card_auth_proofs hash match
+        (
+          existing().cardStatus == 'active'
+          && incoming().cardStatus == 'active'
+          && isValidDestinationUrl(incoming().destinationUrl)
+          && incoming().diff(existing()).affectedKeys().hasOnly(['destinationUrl', 'destinationType', 'lastDestinationUpdateAt', 'updatedAt', 'lastActionId'])
+          && 'lastActionId' in incoming()
+          && existsAfter(/databases/$(database)/documents/owner_commands/$(incoming().lastActionId))
+          && getAfter(/databases/$(database)/documents/owner_commands/$(incoming().lastActionId)).data.actionType == 'update_destination'
+          && getAfter(/databases/$(database)/documents/owner_commands/$(incoming().lastActionId)).data.cardCode == cardCode
+          && getAfter(/databases/$(database)/documents/owner_commands/$(incoming().lastActionId)).data.newDestinationUrl == incoming().destinationUrl
+          && getAfter(/databases/$(database)/documents/owner_commands/$(incoming().lastActionId)).data.authProof == get(/databases/$(database)/documents/card_auth_proofs/$(cardCode)).data.credentialHash
+        )
+      );
+    }
+
+    match /activation_locks/{keyHash} {
+      // Exact-hash lookup only (prevents brute force & scraping)
+      allow get: if isValidHash(keyHash);
+      allow list: if isAdmin();
+      allow create: if isValidHash(keyHash) && isValidActivationLock(incoming()) && (
+        isAdmin() ||
+        ('adminActionId' in incoming() && isAdminAuthorizedAction(incoming().adminActionId))
+      );
+      allow delete: if isValidHash(keyHash) && isAdmin();
+      allow update: if isValidHash(keyHash) && isValidActivationLock(incoming()) && (
+        isAdmin() ||
+        ('adminActionId' in incoming() && isAdminAuthorizedAction(incoming().adminActionId)) ||
+        (
+          existing().keyStatus == 'unused'
+          && incoming().keyStatus == 'consumed'
+          && incoming().cardCode == existing().cardCode
+          && incoming().diff(existing()).affectedKeys().hasOnly(['keyStatus', 'consumedAt'])
+        )
+      );
+    }
+
+    match /card_auth_proofs/{cardCode} {
+      // Admin-only read — never expose credential hashes publicly
+      allow get, list: if isAdmin();
+      allow delete: if isValidCardCode(cardCode) && isAdmin();
+      allow create: if isValidCardCode(cardCode) && isValidCardAuthProof(incoming()) && (
+        isAdmin() ||
+        (
+          !exists(/databases/$(database)/documents/card_auth_proofs/$(cardCode))
+          && get(/databases/$(database)/documents/public_redirects/$(cardCode)).data.cardStatus == 'unactivated'
+          && getAfter(/databases/$(database)/documents/public_redirects/$(cardCode)).data.cardStatus == 'active'
+        )
+      );
+      allow update: if isValidCardCode(cardCode) && isValidCardAuthProof(incoming()) && (
+        isAdmin() ||
+        (
+          // Allow fresh re-activation after an admin resets card back to unactivated
+          get(/databases/$(database)/documents/public_redirects/$(cardCode)).data.cardStatus == 'unactivated'
+          && getAfter(/databases/$(database)/documents/public_redirects/$(cardCode)).data.cardStatus == 'active'
+        ) ||
+        (
+          incoming().cardCode == existing().cardCode
+          && incoming().diff(existing()).affectedKeys().hasOnly(['credentialHash', 'passwordUpdatedAt', 'lastActionId'])
+          && 'lastActionId' in incoming()
+          && existsAfter(/databases/$(database)/documents/owner_commands/$(incoming().lastActionId))
+          && getAfter(/databases/$(database)/documents/owner_commands/$(incoming().lastActionId)).data.actionType == 'change_password'
+          && getAfter(/databases/$(database)/documents/owner_commands/$(incoming().lastActionId)).data.cardCode == cardCode
+          && getAfter(/databases/$(database)/documents/owner_commands/$(incoming().lastActionId)).data.authProof == existing().credentialHash
+          && getAfter(/databases/$(database)/documents/owner_commands/$(incoming().lastActionId)).data.newCredentialHash == incoming().credentialHash
+        )
+      );
+    }
+
+    match /owner_commands/{actionId} {
+      // Write-only command mailbox; admins can audit
+      allow get, list: if isAdmin();
+      allow update, delete: if isAdmin();
+      allow create: if isValidId(actionId) && isValidOwnerCommand(incoming()) && incoming().actionId == actionId && (
+        isAdmin() ||
+        (
+          incoming().actionType == 'activate'
+          && 'keyHash' in incoming()
+          && exists(/databases/$(database)/documents/activation_locks/$(incoming().keyHash))
+          && get(/databases/$(database)/documents/activation_locks/$(incoming().keyHash)).data.cardCode == incoming().cardCode
+          && get(/databases/$(database)/documents/activation_locks/$(incoming().keyHash)).data.keyStatus == 'unused'
+        ) ||
+        (
+          incoming().actionType in ['update_destination', 'change_password']
+          && 'authProof' in incoming()
+          && exists(/databases/$(database)/documents/card_auth_proofs/$(incoming().cardCode))
+          && get(/databases/$(database)/documents/card_auth_proofs/$(incoming().cardCode)).data.credentialHash == incoming().authProof
+        )
+      );
+    }
+
+    match /owner_vaults/{vaultId} {
+      // Keyed by unguessable 256-bit PBKDF2-derived credentialHash
+      allow get: if isValidHash(vaultId);
+      allow list: if isAdmin();
+      allow create: if isValidHash(vaultId) && isValidOwnerVault(incoming()) && incoming().vaultId == vaultId && (
+        isAdmin() ||
+        (
+          getAfter(/databases/$(database)/documents/card_auth_proofs/$(incoming().cardCode)).data.credentialHash == vaultId
+        )
+      );
+      allow update: if isValidHash(vaultId) && isValidOwnerVault(incoming()) && (
+        isAdmin() ||
+        (
+          incoming().cardCode == existing().cardCode
+          && incoming().vaultId == existing().vaultId
+          && get(/databases/$(database)/documents/card_auth_proofs/$(incoming().cardCode)).data.credentialHash == vaultId
+        )
+      );
+      allow delete: if isValidHash(vaultId) && (
+        isAdmin() ||
+        get(/databases/$(database)/documents/card_auth_proofs/$(existing().cardCode)).data.credentialHash == vaultId
+      );
+    }
+
+    match /customers/{customerId} {
+      allow get, list: if isAdmin();
+      allow create, update: if isValidId(customerId) && isAdmin() && isValidCustomer(incoming());
+      allow delete: if isValidId(customerId) && isAdmin();
+    }
+
+    match /scan_events/{eventId} {
+      allow get, list, update, delete: if isAdmin();
+      allow create: if isValidId(eventId)
+        && isValidScanEvent(incoming())
+        && exists(/databases/$(database)/documents/public_redirects/$(incoming().cardCode))
+        && get(/databases/$(database)/documents/public_redirects/$(incoming().cardCode)).data.cardStatus == 'active';
+    }
+
+    match /destination_history/{historyId} {
+      allow get, list, update, delete: if isAdmin();
+      allow create: if isValidId(historyId) && isValidDestinationHistory(incoming()) && (
+        isAdmin() ||
+        (
+          incoming().changedByType == 'owner'
+          && 'actionId' in incoming()
+          && existsAfter(/databases/$(database)/documents/owner_commands/$(incoming().actionId))
+          && getAfter(/databases/$(database)/documents/owner_commands/$(incoming().actionId)).data.cardCode == incoming().cardCode
+        )
+      );
+    }
+
+    match /audit_logs/{logId} {
+      allow get, list: if isAdmin();
+      allow update, delete: if false;
+      allow create: if isValidId(logId) && isValidAuditLog(incoming()) && (
+        isAdmin() ||
+        (incoming().actorType in ['owner', 'system'] && incoming().action in ['card_activated', 'destination_updated', 'password_changed'])
+      );
+    }
+
+    match /abuse_reports/{reportId} {
+      allow get, list, update, delete: if isAdmin();
+      allow create: if isValidId(reportId) && isValidAbuseReport(incoming()) && incoming().status == 'open';
+    }
+
+    match /support_tickets/{ticketId} {
+      allow get, list, update, delete: if isAdmin();
+      allow create: if isValidId(ticketId) && isValidSupportTicket(incoming()) && incoming().status == 'open';
+    }
+  }
+}
