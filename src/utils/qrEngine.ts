@@ -104,9 +104,11 @@ export interface PrintableSheetOptions {
   gapXMm: number;
   gapYMm: number;
   marginMm: number;
+  marginYMm?: number;
   includeCardId: boolean;
   includeCutGuides: boolean;
   title: string;
+  filename?: string;
 }
 
 export const SHEET_PRESETS: Record<
@@ -133,6 +135,11 @@ export async function downloadPrintableQrSheetPdf(
   });
 
   const perPage = Math.max(1, options.columns * options.rows);
+  const totalPages = Math.max(1, Math.ceil(items.length / perPage));
+  const marginX = options.marginMm;
+  const marginY = options.marginYMm ?? options.marginMm;
+  const labelFontSize = options.cellWidthMm >= 50 ? 9.5 : 7.5;
+  const labelSpace = options.includeCardId ? (options.cellWidthMm >= 50 ? 7.5 : 5.5) : 0;
 
   for (let i = 0; i < items.length; i++) {
     const pageIndex = Math.floor(i / perPage);
@@ -143,13 +150,18 @@ export async function downloadPrintableQrSheetPdf(
 
     const col = slot % options.columns;
     const row = Math.floor(slot / options.columns);
-    const x = options.marginMm + col * (options.cellWidthMm + options.gapXMm);
-    const y = options.marginMm + row * (options.cellHeightMm + options.gapYMm);
+    const x = marginX + col * (options.cellWidthMm + options.gapXMm);
+    const y = marginY + row * (options.cellHeightMm + options.gapYMm);
 
     if (slot === 0) {
-      doc.setFontSize(8);
-      doc.setTextColor(100, 116, 139);
-      doc.text(`${options.title} — Public QR Sheet (${batchCode}) — Page ${pageIndex + 1}`, options.marginMm, Math.max(6, options.marginMm - 3));
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(8.5);
+      doc.setTextColor(71, 85, 105);
+      doc.text(
+        `${options.title} — QR Codes (${batchCode}) — Page ${pageIndex + 1} of ${totalPages}`,
+        marginX,
+        Math.max(7, marginY - 5)
+      );
     }
 
     if (options.includeCutGuides) {
@@ -166,21 +178,58 @@ export async function downloadPrintableQrSheetPdf(
     });
 
     const qrX = x + (options.cellWidthMm - options.qrSizeMm) / 2;
-    const labelOffset = options.includeCardId ? 5 : 0;
-    const qrY = y + Math.max(2, (options.cellHeightMm - options.qrSizeMm - labelOffset) / 2);
+    const contentHeight = options.qrSizeMm + labelSpace;
+    const qrY = y + Math.max(2, (options.cellHeightMm - contentHeight) / 2);
 
     doc.addImage(qrDataUrl, 'PNG', qrX, qrY, options.qrSizeMm, options.qrSizeMm);
 
     if (options.includeCardId) {
-      doc.setFontSize(7.5);
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(labelFontSize);
       doc.setTextColor(15, 23, 42);
-      doc.text(item.cardCode, x + options.cellWidthMm / 2, qrY + options.qrSizeMm + 4, {
+      const labelGap = options.cellWidthMm >= 50 ? 5.5 : 4;
+      doc.text(item.cardCode, x + options.cellWidthMm / 2, qrY + options.qrSizeMm + labelGap, {
         align: 'center',
       });
+      doc.setFont('helvetica', 'normal');
     }
   }
 
-  doc.save(`${batchCode}-public-qr-sheet.pdf`);
+  doc.save(options.filename || `${batchCode}-public-qr-sheet.pdf`);
+}
+
+/**
+ * Generates a single printable A4 PDF containing all QR codes for a batch
+ * arranged in a clean 3×4 grid with the corresponding Card ID printed below each QR.
+ */
+export async function downloadBatchQrGridPdf(
+  batchCode: string,
+  batchName: string,
+  items: Array<{ cardCode: string; permanentUrl: string }>,
+  qrSettings: Partial<QrSettings> = {}
+): Promise<void> {
+  await downloadPrintableQrSheetPdf(
+    batchCode,
+    items,
+    {
+      paperSize: 'a4',
+      preset: 'custom',
+      qrSizeMm: 42,
+      cellWidthMm: 56,
+      cellHeightMm: 60,
+      columns: 3,
+      rows: 4,
+      gapXMm: 7,
+      gapYMm: 7,
+      marginMm: 14,
+      marginYMm: 18,
+      includeCardId: true,
+      includeCutGuides: true,
+      title: batchName || batchCode,
+      filename: `${batchCode}-qr-codes.pdf`,
+    },
+    qrSettings
+  );
 }
 
 /**

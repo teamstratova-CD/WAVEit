@@ -13,16 +13,13 @@ import {
   adminResetCustomerAccess,
   adminUpdateNfcStatus,
   adminUpdateProductDestination,
-  assignCustomerToCard,
   getMergedProduct,
   listAuditLogs,
-  listCustomers,
   listDestinationHistory,
   listMergedProducts,
 } from '../../services/waveitApi';
 import type {
   AuditLogEntry,
-  CustomerRecord,
   DestinationHistoryEntry,
   MergedProduct,
   NfcStatus,
@@ -254,13 +251,11 @@ export function AdminProductDetailPage() {
   const { notify } = useToast();
 
   const [product, setProduct] = useState<MergedProduct | null>(null);
-  const [customers, setCustomers] = useState<CustomerRecord[]>([]);
   const [history, setHistory] = useState<DestinationHistoryEntry[]>([]);
   const [audit, setAudit] = useState<AuditLogEntry[]>([]);
   const [loading, setLoading] = useState(true);
 
   const [destInput, setDestInput] = useState('');
-  const [selectedCustomerId, setSelectedCustomerId] = useState('');
   const [issuedKey, setIssuedKey] = useState<string | null>(null);
   const [confirmAction, setConfirmAction] = useState<
     null | 'suspend' | 'reactivate' | 'retire' | 'replace-key' | 'reset-access'
@@ -271,16 +266,13 @@ export function AdminProductDetailPage() {
     if (!id) return;
     setLoading(true);
     try {
-      const [p, custs, hist, logs] = await Promise.all([
+      const [p, hist, logs] = await Promise.all([
         getMergedProduct(id),
-        listCustomers(),
         listDestinationHistory(id),
         listAuditLogs(id),
       ]);
       setProduct(p);
       setDestInput(p?.destinationUrl || '');
-      setSelectedCustomerId(p?.customerId || '');
-      setCustomers(custs);
       setHistory(hist);
       setAudit(logs);
     } finally {
@@ -354,19 +346,6 @@ export function AdminProductDetailPage() {
     await adminUpdateNfcStatus(product.cardCode, status, adminUser.uid);
     setProduct({ ...product, nfcStatus: status });
     notify(`NFC status set to ${formatNfcStatusLabel(status)}.`, 'success');
-  };
-
-  const handleAssignCustomer = async () => {
-    if (!adminUser) return;
-    const cust = customers.find((c) => c.id === selectedCustomerId);
-    await assignCustomerToCard(
-      product.cardCode,
-      cust?.id || '',
-      cust?.customerName || '',
-      adminUser.uid
-    );
-    notify('Customer assignment updated.', 'success');
-    await loadAll();
   };
 
   const executeConfirmedAction = async () => {
@@ -515,7 +494,7 @@ export function AdminProductDetailPage() {
 
         {/* Right: Controls & Metadata */}
         <div className="lg:col-span-8 space-y-6">
-          <div className="bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-xl p-6 grid sm:grid-cols-3 gap-4 text-sm">
+          <div className="bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-xl p-6 grid sm:grid-cols-2 lg:grid-cols-4 gap-4 text-sm">
             <div>
               <div className="text-xs text-slate-500">Product type</div>
               <div className="font-medium mt-0.5">{product.productTypeName}</div>
@@ -528,6 +507,25 @@ export function AdminProductDetailPage() {
               >
                 {product.batchName || product.batchId}
               </Link>
+            </div>
+            <div>
+              <div className="text-xs text-slate-500">Customer</div>
+              <div className="font-medium mt-0.5">
+                {product.customerName ? (
+                  product.customerId ? (
+                    <Link
+                      to={`/admin/customers/${product.customerId}`}
+                      className="text-[#2563EB] hover:underline"
+                    >
+                      {product.customerName}
+                    </Link>
+                  ) : (
+                    product.customerName
+                  )
+                ) : (
+                  <span className="text-slate-400">Registered on activation</span>
+                )}
+              </div>
             </div>
             <div>
               <div className="text-xs text-slate-500">Total scans</div>
@@ -581,31 +579,6 @@ export function AdminProductDetailPage() {
               </p>
             )}
           </form>
-
-          <div className="bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-xl p-6 space-y-4">
-            <h2 className="text-sm font-semibold">Assigned customer</h2>
-            <div className="flex flex-col sm:flex-row gap-2.5">
-              <select
-                value={selectedCustomerId}
-                onChange={(e) => setSelectedCustomerId(e.target.value)}
-                className="flex-1 px-3.5 py-2.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-sm"
-              >
-                <option value="">Unassigned</option>
-                {customers.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.customerName} {c.businessName ? `(${c.businessName})` : ''}
-                  </option>
-                ))}
-              </select>
-              <button
-                type="button"
-                onClick={handleAssignCustomer}
-                className="px-4 py-2.5 rounded-lg border border-slate-300 dark:border-slate-700 text-sm font-medium hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer whitespace-nowrap"
-              >
-                Assign
-              </button>
-            </div>
-          </div>
 
           <div className="bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-xl p-6 space-y-3">
             <h2 className="text-sm font-semibold">Lifecycle & security actions</h2>

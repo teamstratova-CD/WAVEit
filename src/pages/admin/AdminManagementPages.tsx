@@ -9,12 +9,15 @@ import {
   Tooltip,
   CartesianGrid,
 } from 'recharts';
+import { Trash2 } from 'lucide-react';
 import { AdminLayout } from '../../components/AdminLayout';
+import { ConfirmDialog } from '../../components/ConfirmDialog';
 import { StatusText } from '../../components/StatusText';
 import { useAuth } from '../../components/AuthContext';
 import { useToast } from '../../components/ToastContext';
 import {
   addDomain,
+  deleteProductType,
   getPublicSettings,
   listAbuseReports,
   listActivationLocks,
@@ -564,6 +567,9 @@ export function AdminProductTypesPage() {
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
   const [dimensions, setDimensions] = useState('85.60 × 53.98 mm (CR80)');
+  const [deleteTarget, setDeleteTarget] = useState<ProductType | null>(null);
+  const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState('');
 
   const load = () => listProductTypes().then(setTypes);
   useEffect(() => {
@@ -573,6 +579,7 @@ export function AdminProductTypesPage() {
   const handleAdd = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!adminUser || !name.trim()) return;
+    setDeleteError('');
     const slug = name
       .toLowerCase()
       .replace(/[^a-z0-9]+/g, '-')
@@ -587,6 +594,25 @@ export function AdminProductTypesPage() {
     setDescription('');
     notify('Product type saved.', 'success');
     await load();
+  };
+
+  const handleConfirmDelete = async () => {
+    if (!adminUser || !deleteTarget) return;
+    setDeleting(true);
+    setDeleteError('');
+    try {
+      await deleteProductType(deleteTarget.slug, deleteTarget.name, adminUser.uid);
+      notify(`Deleted product type "${deleteTarget.name}".`, 'success');
+      setDeleteTarget(null);
+      await load();
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Unable to delete this product type.';
+      setDeleteTarget(null);
+      setDeleteError(msg);
+      notify(msg, 'error');
+    } finally {
+      setDeleting(false);
+    }
   };
 
   return (
@@ -625,21 +651,74 @@ export function AdminProductTypesPage() {
           </button>
         </form>
 
-        <div className="lg:col-span-8 bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-xl divide-y divide-slate-100 dark:divide-slate-800">
-          {types.map((pt) => (
-            <div key={pt.slug} className="p-4 flex items-start justify-between gap-4">
-              <div>
-                <div className="font-medium text-sm">{pt.name}</div>
-                <div className="text-xs text-slate-500 mt-0.5">{pt.description}</div>
-                {pt.defaultDimensions && (
-                  <div className="text-xs text-slate-400 mt-1">{pt.defaultDimensions}</div>
-                )}
-              </div>
-              <span className="text-xs font-mono text-slate-400 shrink-0">{pt.slug}</span>
+        <div className="lg:col-span-8 space-y-3">
+          {deleteError && (
+            <div
+              role="alert"
+              className="rounded-lg border border-rose-200 dark:border-rose-900 bg-rose-50 dark:bg-rose-950/30 px-4 py-3 text-sm text-rose-800 dark:text-rose-200 flex items-start justify-between gap-3"
+            >
+              <span>{deleteError}</span>
+              <button
+                type="button"
+                onClick={() => setDeleteError('')}
+                className="text-xs font-medium underline shrink-0 cursor-pointer"
+              >
+                Dismiss
+              </button>
             </div>
-          ))}
+          )}
+
+          <div className="bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-xl divide-y divide-slate-100 dark:divide-slate-800">
+            {types.length === 0 ? (
+              <div className="p-6 text-sm text-slate-500">No product types added yet.</div>
+            ) : (
+              types.map((pt) => (
+                <div key={pt.slug} className="p-4 flex items-start justify-between gap-4">
+                  <div className="min-w-0">
+                    <div className="font-medium text-sm">{pt.name}</div>
+                    <div className="text-xs text-slate-500 mt-0.5">{pt.description}</div>
+                    {pt.defaultDimensions && (
+                      <div className="text-xs text-slate-400 mt-1">{pt.defaultDimensions}</div>
+                    )}
+                  </div>
+                  <div className="flex items-center gap-3 shrink-0">
+                    <span className="text-xs font-mono text-slate-400 hidden sm:inline">{pt.slug}</span>
+                    <button
+                      type="button"
+                      aria-label={`Delete ${pt.name}`}
+                      onClick={() => {
+                        setDeleteError('');
+                        setDeleteTarget(pt);
+                      }}
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-rose-200 dark:border-rose-900/70 text-xs font-medium text-rose-700 dark:text-rose-300 hover:bg-rose-50 dark:hover:bg-rose-950/40 cursor-pointer"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                      Delete
+                    </button>
+                  </div>
+                </div>
+              ))
+            )}
+          </div>
         </div>
       </div>
+
+      <ConfirmDialog
+        open={Boolean(deleteTarget)}
+        title="Delete product type?"
+        description={
+          deleteTarget
+            ? `Are you sure you want to delete "${deleteTarget.name}"? This cannot be undone.`
+            : ''
+        }
+        confirmLabel="Delete"
+        danger
+        busy={deleting}
+        onConfirm={handleConfirmDelete}
+        onCancel={() => {
+          if (!deleting) setDeleteTarget(null);
+        }}
+      />
     </AdminLayout>
   );
 }
@@ -826,7 +905,7 @@ export function AdminSettingsPage() {
       ([s, r, t]) => {
         setSettings(s);
         setReports(r);
-        setTickets(t);
+        setTickets(t.tickets);
       }
     );
   }, []);
@@ -951,16 +1030,23 @@ export function AdminSettingsPage() {
           </div>
 
           <div className="bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-xl p-6">
-            <h2 className="text-sm font-semibold mb-4">Support inquiries ({tickets.length})</h2>
+            <div className="flex items-center justify-between mb-4">
+              <h2 className="text-sm font-semibold">Support inquiries ({tickets.length})</h2>
+              <Link to="/admin/support" className="text-xs font-medium text-[#2563EB] hover:underline">
+                Open Support Inbox
+              </Link>
+            </div>
             {tickets.length === 0 ? (
-              <p className="text-xs text-slate-500">No support inquiries submitted.</p>
+              <p className="text-xs text-slate-500">No support inquiries logged yet.</p>
             ) : (
               <div className="space-y-3">
-                {tickets.map((t) => (
+                {tickets.slice(0, 5).map((t) => (
                   <div key={t.id} className="p-3 rounded-lg border border-slate-200 dark:border-slate-800 text-xs space-y-1">
                     <div className="flex justify-between">
                       <span className="font-medium">{t.subject}</span>
-                      <span className="capitalize text-slate-500">{t.status}</span>
+                      <span className="capitalize text-slate-500">
+                        {t.status === 'closed' ? 'Resolved' : 'Open'}
+                      </span>
                     </div>
                     <div className="text-slate-500">
                       {t.name} · {t.email} {t.cardCode ? `· ${t.cardCode}` : ''}
@@ -970,7 +1056,7 @@ export function AdminSettingsPage() {
                       <button
                         type="button"
                         onClick={() =>
-                          updateSupportTicketStatus(t.id!, 'closed').then(() =>
+                          updateSupportTicketStatus(t.id!, 'closed', t.source || 'admin').then(() =>
                             setTickets((prev) =>
                               prev.map((x) => (x.id === t.id ? { ...x, status: 'closed' } : x))
                             )
@@ -978,7 +1064,7 @@ export function AdminSettingsPage() {
                         }
                         className="text-[#2563EB] hover:underline pt-1 cursor-pointer"
                       >
-                        Mark closed
+                        Mark resolved
                       </button>
                     )}
                   </div>

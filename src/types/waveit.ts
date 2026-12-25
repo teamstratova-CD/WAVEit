@@ -84,6 +84,8 @@ export interface PublicRedirect {
   lastDestinationUpdateAt?: string;
   suspendedAt?: string;
   retiredAt?: string;
+  activeProfileId?: string;
+  activeProfileMode?: 'card' | 'redirect';
   updatedAt: string;
 }
 
@@ -167,6 +169,63 @@ export interface AuditLogEntry {
   createdAt: string;
 }
 
+export type ProfileLinkPlatform =
+  | 'website'
+  | 'instagram'
+  | 'facebook'
+  | 'tiktok'
+  | 'linkedin'
+  | 'whatsapp'
+  | 'x'
+  | 'youtube'
+  | 'email'
+  | 'phone'
+  | 'custom';
+
+export interface ProfileLink {
+  id: string;
+  platform: ProfileLinkPlatform;
+  label: string;
+  url: string;
+}
+
+export interface DigitalProfile {
+  id: string;
+  profileLabel: string;
+  displayName: string;
+  handle?: string;
+  role?: string;
+  company?: string;
+  bio?: string;
+  destinationUrl?: string;
+  mode: 'card' | 'redirect';
+  avatarUrl?: string;
+  accentColor: string;
+  verifiedBadge?: boolean;
+  links: ProfileLink[];
+  sortOrder: number;
+  updatedAt: string;
+}
+
+export interface PublicProfile {
+  cardCode: string;
+  profileId: string;
+  profileLabel: string;
+  displayName: string;
+  handle?: string;
+  role?: string;
+  company?: string;
+  bio?: string;
+  destinationUrl?: string;
+  mode: 'card' | 'redirect';
+  avatarUrl?: string;
+  accentColor: string;
+  verifiedBadge?: boolean;
+  links: ProfileLink[];
+  lastActionId?: string;
+  updatedAt: string;
+}
+
 export interface OwnerVault {
   vaultId: string;
   cardCode: string;
@@ -180,6 +239,8 @@ export interface OwnerVault {
     next: string;
     changedAt: string;
   }>;
+  profiles?: DigitalProfile[];
+  activeProfileId?: string;
   activatedAt?: string;
   lastDestinationUpdateAt?: string;
   updatedAt: string;
@@ -229,6 +290,12 @@ export interface SupportTicket {
   subject: string;
   message: string;
   status: 'open' | 'closed';
+  emailDelivered?: boolean;
+  emailProvider?: string;
+  source?: 'public' | 'admin';
+  adminActionId?: string;
+  resolvedAt?: string;
+  updatedAt?: string;
   createdAt: string;
 }
 

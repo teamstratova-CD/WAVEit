@@ -17,6 +17,7 @@ import {
   CustomerAnalyticsPage,
   CustomerSecurityPage,
 } from './pages/CustomerPortalPages';
+import { CustomerProfilesPage } from './pages/CustomerProfilesPage';
 import {
   SupportPage,
   ReportAbusePage,
@@ -45,6 +46,7 @@ import {
   AdminAuditLogsPage,
   AdminSettingsPage,
 } from './pages/admin/AdminManagementPages';
+import { AdminSupportPage } from './pages/admin/AdminSupportPage';
 
 function RequireAdmin() {
   const { authReady, adminUser, isAuthorizedAdmin } = useAuth();
@@ -71,6 +73,7 @@ export default function App() {
               {/* Public */}
               <Route path="/" element={<LandingPage />} />
               <Route path="/c/:cardId" element={<RedirectPage />} />
+              <Route path="/p/:cardId" element={<RedirectPage />} />
               <Route path="/activate" element={<ActivateLookupPage />} />
               <Route path="/activate/:cardId" element={<ActivateCardPage />} />
               <Route path="/activate/:cardId/details" element={<ActivateDetailsPage />} />
@@ -85,6 +88,7 @@ export default function App() {
 
               {/* Customer Owner Portal */}
               <Route path="/customer/dashboard" element={<CustomerDashboardPage />} />
+              <Route path="/customer/profiles" element={<CustomerProfilesPage />} />
               <Route path="/customer/destination" element={<CustomerDestinationPage />} />
               <Route path="/customer/analytics" element={<CustomerAnalyticsPage />} />
               <Route path="/customer/security" element={<CustomerSecurityPage />} />
@@ -105,6 +109,7 @@ export default function App() {
                 <Route path="/admin/product-types" element={<AdminProductTypesPage />} />
                 <Route path="/admin/settings/domains" element={<AdminDomainsPage />} />
                 <Route path="/admin/audit-logs" element={<AdminAuditLogsPage />} />
+                <Route path="/admin/support" element={<AdminSupportPage />} />
                 <Route path="/admin/settings" element={<AdminSettingsPage />} />
               </Route>
 

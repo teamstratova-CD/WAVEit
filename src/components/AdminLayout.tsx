@@ -10,6 +10,7 @@ import {
   Tags,
   Globe,
   ScrollText,
+  LifeBuoy,
   Settings,
   LogOut,
   Menu,
@@ -31,6 +32,7 @@ const NAV_ITEMS = [
   { label: 'Product Types', to: '/admin/product-types', icon: Tags },
   { label: 'Domain Settings', to: '/admin/settings/domains', icon: Globe },
   { label: 'Audit Logs', to: '/admin/audit-logs', icon: ScrollText },
+  { label: 'Support', to: '/admin/support', icon: LifeBuoy },
   { label: 'Settings', to: '/admin/settings', icon: Settings, exact: true },
 ];
 

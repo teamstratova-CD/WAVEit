@@ -2,7 +2,13 @@ import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { AlertCircle, Archive, ExternalLink, PauseCircle, RotateCw, SearchX } from 'lucide-react';
 import { BrandMark } from '../components/BrandMark';
-import { getPublicRedirect, recordPublicScanNonBlocking } from '../services/waveitApi';
+import { DigitalProfileCardView } from '../components/DigitalProfileCardView';
+import {
+  getPublicProfile,
+  getPublicRedirect,
+  recordPublicScanNonBlocking,
+} from '../services/waveitApi';
+import type { PublicProfile } from '../types/waveit';
 import { normalizeCardCode } from '../utils/codes';
 import { validateDestinationUrl } from '../utils/urlValidator';
 
@@ -13,7 +19,8 @@ type ResolveState =
   | { kind: 'retired' }
   | { kind: 'missing_destination' }
   | { kind: 'error' }
-  | { kind: 'redirecting'; destination: string };
+  | { kind: 'redirecting'; destination: string }
+  | { kind: 'card_profile'; profile: PublicProfile; scanCount: number };
 
 export function RedirectPage() {
   const { cardId } = useParams<{ cardId: string }>();
@@ -56,6 +63,20 @@ export function RedirectPage() {
         return;
       }
 
+      if (card.activeProfileMode === 'card') {
+        const profile = await getPublicProfile(card.cardCode);
+        if (profile && profile.mode === 'card') {
+          const sourceParam = searchParams.get('source');
+          recordPublicScanNonBlocking(card, sourceParam).catch(() => {});
+          setState({
+            kind: 'card_profile',
+            profile,
+            scanCount: (card.scanCount || 0) + 1,
+          });
+          return;
+        }
+      }
+
       const check = validateDestinationUrl(card.destinationUrl, {
         cardCode: card.cardCode,
         ownHosts: [window.location.host, window.location.hostname],
@@ -85,6 +106,15 @@ export function RedirectPage() {
   useEffect(() => {
     resolve();
   }, [cardId]);
+
+  if (state.kind === 'card_profile') {
+    return (
+      <DigitalProfileCardView
+        profile={state.profile}
+        scanCount={state.scanCount}
+      />
+    );
+  }
 
   if (state.kind === 'loading' || state.kind === 'redirecting') {
     return (

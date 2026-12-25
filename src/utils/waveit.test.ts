@@ -26,6 +26,22 @@ import {
   getActiveAdminToken,
 } from './adminAuth';
 import { validateCustomerRegistration } from './registrationValidator';
+import {
+  buildVCardString,
+  createDefaultProfile,
+  duplicateProfile,
+  getInitials,
+  isDigitalBusinessCard,
+  normalizeProfileLinkUrl,
+  removeProfile,
+  reorderProfiles,
+  validateDigitalProfile,
+} from './digitalProfile';
+import {
+  buildSupportMailtoUrl,
+  DEFAULT_SUPPORT_EMAIL,
+  validateSupportInquiry,
+} from './supportEmail';
 
 test('validateDestinationUrl accepts valid https and http URLs', () => {
   const okHttps = validateDestinationUrl('https://g.page/r/example/review');
@@ -211,5 +227,96 @@ test('validateCustomerRegistration validates and normalizes full name, email, an
   assert.equal(validateCustomerRegistration({ fullName: 'Alex', email: 'alex@example.com', phone: '12345' }).valid, false);
   assert.equal(validateCustomerRegistration({ fullName: 'Alex', email: 'alex@example.com', phone: '98765abc10' }).valid, false);
 });
+
+test('digitalProfile helpers detect product type, normalize links, manage profiles, and build vCard', () => {
+  assert.equal(isDigitalBusinessCard({ productTypeSlug: 'digital-business-card' }), true);
+  assert.equal(isDigitalBusinessCard({ productTypeName: 'Digital Business Card' }), true);
+  assert.equal(isDigitalBusinessCard({ productTypeName: 'Google Review Card' }), false);
+
+  assert.equal(getInitials('Alex Sharma'), 'AS');
+  assert.equal(getInitials('WAVEit'), 'WA');
+
+  assert.deepEqual(normalizeProfileLinkUrl('email', 'hello@stratova.me'), {
+    valid: true,
+    normalizedUrl: 'mailto:hello@stratova.me',
+  });
+  assert.equal(normalizeProfileLinkUrl('phone', '+91 98765 43210').normalizedUrl, 'tel:+919876543210');
+  assert.equal(normalizeProfileLinkUrl('whatsapp', '+1 (555) 123-4567').normalizedUrl, 'https://wa.me/15551234567');
+  assert.equal(normalizeProfileLinkUrl('website', 'javascript:alert(1)').valid, false);
+
+  const p1 = createDefaultProfile({
+    profileLabel: 'Work',
+    displayName: 'Alex Sharma',
+    role: 'Founder',
+    company: 'Stratova',
+    mode: 'card',
+    links: [{ id: 'lnk1', platform: 'email', label: 'Email', url: 'alex@stratova.me' }],
+    sortOrder: 0,
+  });
+  const p2 = duplicateProfile(p1, 1);
+  assert.notEqual(p1.id, p2.id);
+  assert.equal(p2.profileLabel, 'Work Copy');
+
+  const reordered = reorderProfiles([p1, p2], p2.id, 'up');
+  assert.equal(reordered[0].id, p2.id);
+  assert.equal(reordered[0].sortOrder, 0);
+  assert.equal(reordered[1].sortOrder, 1);
+
+  const cannotDeleteLast = removeProfile([p1], p1.id, p1.id);
+  assert.ok(cannotDeleteLast.error);
+
+  const removedActive = removeProfile([p1, p2], p1.id, p1.id);
+  assert.equal(removedActive.profiles.length, 1);
+  assert.equal(removedActive.activeProfileId, p2.id);
+
+  const validCard = validateDigitalProfile(p1);
+  assert.equal(validCard.valid, true);
+  assert.equal(validCard.normalized?.links[0].url, 'mailto:alex@stratova.me');
+
+  const invalidRedirect = validateDigitalProfile({ ...p1, mode: 'redirect', destinationUrl: '' });
+  assert.equal(invalidRedirect.valid, false);
+
+  const vcf = buildVCardString(validCard.normalized!);
+  assert.match(vcf, /^BEGIN:VCARD/);
+  assert.match(vcf, /FN:Alex Sharma/);
+  assert.match(vcf, /ORG:Stratova/);
+  assert.match(vcf, /EMAIL:alex@stratova.me/);
+  assert.match(vcf, /END:VCARD$/);
+});
+
+test('supportEmail validates inquiries and builds pre-filled mailto fallback URLs', () => {
+  assert.equal(DEFAULT_SUPPORT_EMAIL, 'teamstratova@gmail.com');
+  assert.equal(
+    validateSupportInquiry({
+      name: 'Sam Patel',
+      email: 'sam@example.com',
+      subject: 'Card help',
+      message: 'Need assistance resetting my NFC card.',
+    }).valid,
+    true
+  );
+  assert.equal(
+    validateSupportInquiry({
+      name: 'S',
+      email: 'sam@example.com',
+      subject: 'Hi',
+      message: 'Short',
+    }).valid,
+    false
+  );
+
+  const mailto = buildSupportMailtoUrl({
+    ticketId: 'sup_123',
+    name: 'Sam Patel',
+    email: 'sam@example.com',
+    cardCode: 'WV8K4M2X',
+    subject: 'Activation help',
+    message: 'Need help activating my card.',
+  });
+  assert.ok(mailto.startsWith('mailto:teamstratova%40gmail.com?'));
+  assert.ok(mailto.includes('WV8K4M2X'));
+  assert.ok(mailto.includes('sup_123'));
+});
+
 
 

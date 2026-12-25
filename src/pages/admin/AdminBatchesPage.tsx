@@ -21,7 +21,7 @@ import { calculateActivationRate, formatNfcStatusLabel } from '../../utils/statu
 import { downloadCsv } from '../../utils/csvExport';
 import {
   downloadActivationKeyInsertsPdf,
-  downloadBatchQrZip,
+  downloadBatchQrGridPdf,
   downloadPrintableQrSheetPdf,
   SHEET_PRESETS,
   type PrintableSheetOptions,
@@ -165,6 +165,7 @@ export function AdminNewBatchPage() {
   const [idempotencyKey] = useState(() => generateActionId('idem'));
 
   const [busy, setBusy] = useState(false);
+  const [pdfBusy, setPdfBusy] = useState(false);
   const [progress, setProgress] = useState({ done: 0, total: 0 });
   const [error, setError] = useState('');
   const [result, setResult] = useState<{ batch: Batch; keys: GeneratedKeyPair[] } | null>(null);
@@ -172,7 +173,13 @@ export function AdminNewBatchPage() {
   useEffect(() => {
     listProductTypes()
       .then((list) => {
-        if (list.length > 0) setProductTypes(list.filter((p) => p.isActive));
+        const activeTypes = list.filter((p) => p.isActive);
+        if (activeTypes.length > 0) {
+          setProductTypes(activeTypes);
+          setProductTypeSlug((prev) =>
+            activeTypes.some((p) => p.slug === prev) ? prev : activeTypes[0].slug
+          );
+        }
       })
       .catch(() => {});
     listDomains()
@@ -246,16 +253,29 @@ export function AdminNewBatchPage() {
     if (!result) return;
     downloadCsv(
       `${result.batch.batchCode}-public-manufacturing.csv`,
-      ['Batch ID', 'Batch Name', 'Card ID', 'Product Type', 'Permanent URL', 'QR Filename'],
+      ['Batch ID', 'Batch Name', 'Card ID', 'Product Type', 'Permanent URL', 'QR Sheet PDF'],
       result.keys.map((k) => [
         result.batch.batchCode,
         result.batch.batchName,
         k.cardCode,
         result.batch.productTypeName || '',
         k.permanentUrl,
-        `${k.cardCode}.svg`,
+        `${result.batch.batchCode}-qr-codes.pdf`,
       ])
     );
+  };
+
+  const handleDownloadBatchPdf = async () => {
+    if (!result) return;
+    setPdfBusy(true);
+    try {
+      await downloadBatchQrGridPdf(result.batch.batchCode, result.batch.batchName, result.keys);
+      notify('Downloaded printable batch QR codes PDF.', 'success');
+    } catch {
+      notify('PDF generation failed. Please try again.', 'error');
+    } finally {
+      setPdfBusy(false);
+    }
   };
 
   return (
@@ -316,11 +336,12 @@ export function AdminNewBatchPage() {
               </button>
               <button
                 type="button"
-                onClick={() => downloadBatchQrZip(result.batch.batchCode, result.keys, 'svg')}
-                className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg border border-slate-300 dark:border-slate-700 text-sm font-medium hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
+                disabled={pdfBusy}
+                onClick={handleDownloadBatchPdf}
+                className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg border border-slate-300 dark:border-slate-700 text-sm font-medium hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer disabled:opacity-60"
               >
                 <Download className="w-4 h-4" aria-hidden="true" />
-                Download QR Codes (SVG ZIP)
+                {pdfBusy ? 'Generating PDF…' : 'Download Batch QR Codes (PDF)'}
               </button>
             </div>
 
@@ -577,25 +598,25 @@ export function AdminBatchDetailPage() {
   const handlePublicCsv = () => {
     downloadCsv(
       `${batch.batchCode}-public-manufacturing.csv`,
-      ['Batch ID', 'Batch Name', 'Card ID', 'Product Type', 'Permanent URL', 'QR Filename'],
+      ['Batch ID', 'Batch Name', 'Card ID', 'Product Type', 'Permanent URL', 'QR Sheet PDF'],
       products.map((p) => [
         batch.batchCode,
         batch.batchName,
         p.cardCode,
         p.productTypeName || p.productTypeSlug,
         p.permanentUrl,
-        `${p.cardCode}.svg`,
+        `${batch.batchCode}-qr-codes.pdf`,
       ])
     );
   };
 
-  const handleZip = async (fmt: 'svg' | 'png') => {
+  const handleBatchQrPdf = async () => {
     setExporting(true);
     try {
-      await downloadBatchQrZip(batch.batchCode, products, fmt);
-      notify(`Downloaded ${fmt.toUpperCase()} QR ZIP archive.`, 'success');
+      await downloadBatchQrGridPdf(batch.batchCode, batch.batchName, products);
+      notify('Downloaded printable batch QR codes PDF.', 'success');
     } catch {
-      notify('Export failed. Please try again.', 'error');
+      notify('PDF generation failed. Please try again.', 'error');
     } finally {
       setExporting(false);
     }
@@ -678,19 +699,12 @@ export function AdminBatchDetailPage() {
             </button>
             <button
               type="button"
-              disabled={exporting}
-              onClick={() => handleZip('svg')}
-              className="px-3.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-medium hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer disabled:opacity-60"
+              disabled={exporting || products.length === 0}
+              onClick={handleBatchQrPdf}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-[#0F172A] dark:bg-blue-600 text-white text-xs font-medium hover:bg-slate-800 dark:hover:bg-blue-700 cursor-pointer disabled:opacity-60"
             >
-              ZIP (SVG)
-            </button>
-            <button
-              type="button"
-              disabled={exporting}
-              onClick={() => handleZip('png')}
-              className="px-3.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-medium hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer disabled:opacity-60"
-            >
-              ZIP (PNG)
+              <Download className="w-3.5 h-3.5" aria-hidden="true" />
+              {exporting ? 'Generating PDF…' : 'Download QR Codes (PDF)'}
             </button>
           </div>
         </div>

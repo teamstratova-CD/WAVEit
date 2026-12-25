@@ -5,6 +5,7 @@ import {
   getDocs,
   setDoc,
   updateDoc,
+  deleteDoc,
   addDoc,
   query,
   orderBy,
@@ -26,6 +27,7 @@ import type {
   CardRecord,
   CustomerRecord,
   DestinationHistoryEntry,
+  DigitalProfile,
   DomainConfig,
   GeneratedKeyPair,
   MergedProduct,
@@ -33,6 +35,7 @@ import type {
   OwnerVault,
   PlatformSettings,
   ProductType,
+  PublicProfile,
   PublicRedirect,
   ScanEvent,
   SupportTicket,
@@ -53,6 +56,13 @@ import {
 } from '../utils/crypto';
 import { detectDestinationType, validateDestinationUrl } from '../utils/urlValidator';
 import { validateCustomerRegistration } from '../utils/registrationValidator';
+import {
+  createDefaultProfile,
+  isDigitalBusinessCard,
+  MAX_PROFILES_PER_CARD,
+  validateDigitalProfile,
+} from '../utils/digitalProfile';
+import { DEFAULT_SUPPORT_EMAIL, validateSupportInquiry } from '../utils/supportEmail';
 
 function requireAdminToken(): string {
   const token = getActiveAdminToken();
@@ -118,7 +128,7 @@ export async function getPublicSettings(): Promise<PlatformSettings> {
     settingKey: 'public',
     brandName: 'WAVEit',
     tagline: 'One Tap. Endless Possibilities.',
-    supportEmail: '',
+    supportEmail: DEFAULT_SUPPORT_EMAIL,
     supportPhone: '',
     supportWhatsapp: '',
     timezone: 'UTC',
@@ -225,6 +235,65 @@ export async function upsertProductType(
     await wb.commit();
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function deleteProductType(
+  slug: string,
+  name: string,
+  actorUid: string
+): Promise<void> {
+  const safeSlug = slug.trim().toLowerCase();
+  const path = `product_types/${safeSlug}`;
+
+  const [batchesSnap, cardsSnap] = await Promise.all([
+    getDocs(query(adminCol('batches'), where('productTypeSlug', '==', safeSlug), limit(5))),
+    getDocs(query(adminCol('cards'), where('productTypeSlug', '==', safeSlug), limit(5))),
+  ]);
+
+  if (!batchesSnap.empty || !cardsSnap.empty) {
+    const parts: string[] = [];
+    if (!batchesSnap.empty) {
+      parts.push(`${batchesSnap.size}${batchesSnap.size === 5 ? '+' : ''} batch(es)`);
+    }
+    if (!cardsSnap.empty) {
+      parts.push(`${cardsSnap.size}${cardsSnap.size === 5 ? '+' : ''} product(s)`);
+    }
+    throw new Error(
+      `Cannot delete "${name}" because it is currently used by ${parts.join(' and ')}.`
+    );
+  }
+
+  const ref = doc(db, 'product_types', safeSlug);
+  const snap = await getDoc(ref);
+  if (!snap.exists()) {
+    throw new Error(`Product type "${name}" was not found.`);
+  }
+  const existingData = snap.data() as ProductType;
+  const now = new Date().toISOString();
+
+  try {
+    // Stamp an admin_commands delete proof onto the document first, then delete it.
+    const markWb = writeBatch(db);
+    const deleteActionId = queueAdminCommand(markWb, 'product_type_delete');
+    markWb.update(ref, {
+      adminActionId: deleteActionId,
+      updatedAt: now,
+    });
+    await markWb.commit();
+
+    await deleteDoc(ref);
+
+    await writeAuditLog({
+      actorType: 'admin',
+      actorId: actorUid,
+      action: 'product_type_deleted',
+      entityType: 'product_type',
+      entityId: safeSlug,
+      summary: `Deleted product type "${existingData.name || name}".`,
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
   }
 }
 
@@ -426,6 +495,40 @@ export async function completeCardActivation(params: {
         createdAt: now,
       });
 
+      const initialProfiles: DigitalProfile[] | undefined = isDigitalBusinessCard({
+        productTypeName: card.productTypeName,
+      })
+        ? [
+            createDefaultProfile({
+              profileLabel: 'Primary',
+              displayName: customerInfo.fullName,
+              destinationUrl: urlCheck.normalizedUrl,
+              mode: 'redirect',
+              links: [
+                {
+                  id: generateActionId('lnk').slice(0, 14),
+                  platform: 'email',
+                  label: 'Email',
+                  url: `mailto:${customerInfo.email}`,
+                },
+                {
+                  id: generateActionId('lnk').slice(0, 14),
+                  platform: 'phone',
+                  label: 'Call',
+                  url: `tel:${customerInfo.phone.replace(/\s+/g, '')}`,
+                },
+                {
+                  id: generateActionId('lnk').slice(0, 14),
+                  platform: 'website',
+                  label: 'Website',
+                  url: urlCheck.normalizedUrl,
+                },
+              ],
+              sortOrder: 0,
+            }),
+          ]
+        : undefined;
+
       resultVault = {
         vaultId: credentialHash,
         cardCode: code,
@@ -435,6 +538,12 @@ export async function completeCardActivation(params: {
         destinationType: destType,
         recoveryEmailMasked: recoveryMasked,
         history: [{ previous: '', next: urlCheck.normalizedUrl, changedAt: now }],
+        ...(initialProfiles
+          ? {
+              profiles: initialProfiles,
+              activeProfileId: initialProfiles[0].id,
+            }
+          : {}),
         activatedAt: now,
         lastDestinationUpdateAt: now,
         updatedAt: now,
@@ -623,6 +732,187 @@ export async function updateOwnerDestination(params: {
   }
 }
 
+// ---- Digital Business Card Multi-Profile APIs ----
+
+export async function getPublicProfile(cardCode: string): Promise<PublicProfile | null> {
+  const code = normalizeCardCode(cardCode);
+  if (!code || code.length < 4) return null;
+  try {
+    const snap = await getDoc(doc(db, 'public_profiles', code));
+    if (!snap.exists()) return null;
+    return snap.data() as PublicProfile;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, `public_profiles/${code}`);
+  }
+}
+
+export async function saveOwnerProfiles(params: {
+  cardCode: string;
+  credentialHash: string;
+  profiles: DigitalProfile[];
+  activeProfileId: string;
+}): Promise<{
+  success: boolean;
+  vault?: OwnerVault;
+  redirect?: PublicRedirect;
+  error?: string;
+}> {
+  const code = normalizeCardCode(params.cardCode);
+  if (!params.profiles.length) {
+    return { success: false, error: 'You must keep at least one profile.' };
+  }
+  if (params.profiles.length > MAX_PROFILES_PER_CARD) {
+    return {
+      success: false,
+      error: `You can store up to ${MAX_PROFILES_PER_CARD} profiles per Digital Business Card.`,
+    };
+  }
+
+  const ownHosts = typeof window !== 'undefined' ? [window.location.host, window.location.hostname] : [];
+  const normalizedProfiles: DigitalProfile[] = [];
+  for (let i = 0; i < params.profiles.length; i++) {
+    const res = validateDigitalProfile(params.profiles[i], { cardCode: code, ownHosts });
+    if (!res.valid || !res.normalized) {
+      return { success: false, error: res.error || 'One of your profiles has invalid details.' };
+    }
+    normalizedProfiles.push({ ...res.normalized, sortOrder: i });
+  }
+
+  const activeProfile =
+    normalizedProfiles.find((p) => p.id === params.activeProfileId) || normalizedProfiles[0];
+  const activeDestUrl =
+    activeProfile.mode === 'redirect'
+      ? activeProfile.destinationUrl || ''
+      : activeProfile.destinationUrl || '';
+  const activeDestType =
+    activeProfile.mode === 'card'
+      ? 'Digital Card'
+      : activeDestUrl
+      ? detectDestinationType(activeDestUrl)
+      : 'Website';
+
+  if (activeProfile.mode === 'redirect' && !activeDestUrl) {
+    return {
+      success: false,
+      error: 'Enter a valid destination URL before setting a Direct Redirect profile live.',
+    };
+  }
+
+  const actionId = generateActionId('prf');
+  const now = new Date().toISOString();
+
+  try {
+    let updatedVault: OwnerVault | undefined;
+    let updatedRedirect: PublicRedirect | undefined;
+
+    await runTransaction(db, async (tx) => {
+      const cardRef = doc(db, 'public_redirects', code);
+      const profileRef = doc(db, 'public_profiles', code);
+      const vaultRef = doc(db, 'owner_vaults', params.credentialHash);
+      const cmdRef = doc(db, 'owner_commands', actionId);
+      const auditRef = doc(db, 'audit_logs', generateActionId('log'));
+
+      const cardSnap = await tx.get(cardRef);
+      const vaultSnap = await tx.get(vaultRef);
+      if (!cardSnap.exists() || !vaultSnap.exists()) {
+        throw new Error('Unable to verify product ownership. Please sign in again.');
+      }
+
+      const card = cardSnap.data() as PublicRedirect;
+      const vault = vaultSnap.data() as OwnerVault;
+      if (card.cardStatus !== 'active') {
+        throw new Error('Only active Digital Business Cards can update live profiles.');
+      }
+
+      tx.set(cmdRef, {
+        actionId,
+        cardCode: code,
+        actionType: 'update_profile',
+        authProof: params.credentialHash,
+        newDestinationUrl: activeDestUrl,
+        createdAt: now,
+        expiresAt: buildCommandExpiresAt(),
+      });
+
+      const publicProfilePayload: PublicProfile = {
+        cardCode: code,
+        profileId: activeProfile.id,
+        profileLabel: activeProfile.profileLabel,
+        displayName: activeProfile.displayName,
+        handle: activeProfile.handle || '',
+        role: activeProfile.role || '',
+        company: activeProfile.company || '',
+        bio: activeProfile.bio || '',
+        destinationUrl: activeDestUrl,
+        mode: activeProfile.mode,
+        avatarUrl: activeProfile.avatarUrl || '',
+        accentColor: activeProfile.accentColor,
+        verifiedBadge: Boolean(activeProfile.verifiedBadge),
+        links: activeProfile.links,
+        lastActionId: actionId,
+        updatedAt: now,
+      };
+      tx.set(profileRef, publicProfilePayload);
+
+      tx.update(cardRef, {
+        destinationUrl: activeDestUrl,
+        destinationType: activeDestType,
+        activeProfileId: activeProfile.id,
+        activeProfileMode: activeProfile.mode,
+        lastDestinationUpdateAt: now,
+        lastActionId: actionId,
+        updatedAt: now,
+      });
+
+      updatedVault = {
+        ...vault,
+        profiles: normalizedProfiles,
+        activeProfileId: activeProfile.id,
+        destinationUrl: activeDestUrl,
+        destinationType: activeDestType,
+        lastDestinationUpdateAt: now,
+        updatedAt: now,
+      };
+      tx.update(vaultRef, {
+        profiles: normalizedProfiles,
+        activeProfileId: activeProfile.id,
+        destinationUrl: activeDestUrl,
+        destinationType: activeDestType,
+        lastDestinationUpdateAt: now,
+        updatedAt: now,
+      });
+
+      tx.set(auditRef, {
+        actorType: 'owner',
+        actorId: code,
+        action: 'profile_updated',
+        entityType: 'card',
+        entityId: code,
+        summary: `Updated Digital Business Card profiles for ${code}; active: "${activeProfile.profileLabel}" (${activeProfile.mode}).`,
+        createdAt: now,
+      });
+
+      updatedRedirect = {
+        ...card,
+        destinationUrl: activeDestUrl,
+        destinationType: activeDestType,
+        activeProfileId: activeProfile.id,
+        activeProfileMode: activeProfile.mode,
+        lastDestinationUpdateAt: now,
+        updatedAt: now,
+      };
+    });
+
+    return { success: true, vault: updatedVault, redirect: updatedRedirect };
+  } catch (error) {
+    const msg = error instanceof Error ? error.message : 'Failed to save profiles.';
+    if (msg.includes('Missing or insufficient permissions')) {
+      handleFirestoreError(error, OperationType.UPDATE, `public_profiles/${code}`);
+    }
+    return { success: false, error: msg };
+  }
+}
+
 export async function changeOwnerPassword(params: {
   cardCode: string;
   currentCredentialHash: string;
@@ -719,23 +1009,35 @@ export async function submitAbuseReport(input: {
 }
 
 export async function submitSupportTicket(input: {
+  id?: string;
   name: string;
   email: string;
   cardCode?: string;
   subject: string;
   message: string;
-}): Promise<void> {
-  const id = generateActionId('sup');
+  emailDelivered?: boolean;
+  emailProvider?: string;
+}): Promise<{ ticketId: string; record: SupportTicket }> {
+  const check = validateSupportInquiry(input);
+  if (!check.valid) {
+    throw new Error(check.error || 'Please check your support request details.');
+  }
+  const id = input.id && /^sup_[a-zA-Z0-9_-]+$/.test(input.id) ? input.id : generateActionId('sup');
+  const record: SupportTicket = {
+    name: input.name.trim().slice(0, 120),
+    email: input.email.trim().slice(0, 254),
+    cardCode: input.cardCode ? normalizeCardCode(input.cardCode).slice(0, 32) : '',
+    subject: input.subject.trim().slice(0, 160),
+    message: input.message.trim().slice(0, 1500),
+    status: 'open',
+    emailDelivered: Boolean(input.emailDelivered),
+    emailProvider: (input.emailProvider || 'none').slice(0, 32),
+    source: 'public',
+    createdAt: new Date().toISOString(),
+  };
   try {
-    await setDoc(doc(db, 'support_tickets', id), {
-      name: input.name.trim().slice(0, 120),
-      email: input.email.trim().slice(0, 254),
-      cardCode: input.cardCode ? normalizeCardCode(input.cardCode).slice(0, 32) : '',
-      subject: input.subject.trim().slice(0, 160),
-      message: input.message.trim().slice(0, 1500),
-      status: 'open',
-      createdAt: new Date().toISOString(),
-    });
+    await setDoc(doc(db, 'support_tickets', id), record);
+    return { ticketId: id, record: { id, ...record } };
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, `support_tickets/${id}`);
   }
@@ -1579,20 +1881,126 @@ export async function listAbuseReports(): Promise<AbuseReport[]> {
   }
 }
 
-export async function listSupportTickets(): Promise<SupportTicket[]> {
+export async function listSupportTickets(): Promise<{
+  tickets: SupportTicket[];
+  publicInboxAccessible: boolean;
+}> {
+  const merged = new Map<string, SupportTicket>();
+  let publicInboxAccessible = false;
+
+  // 1. Admin workspace tickets (accessible to password-only admin session)
   try {
-    const snap = await getDocs(query(collection(db, 'support_tickets'), orderBy('createdAt', 'desc'), limit(100)));
-    return snap.docs.map((d) => ({ id: d.id, ...(d.data() as SupportTicket) }));
+    const wsSnap = await getDocs(
+      query(adminCol('support_tickets'), orderBy('createdAt', 'desc'), limit(200))
+    );
+    for (const d of wsSnap.docs) {
+      merged.set(d.id, {
+        id: d.id,
+        ...(d.data() as SupportTicket),
+        source: (d.data() as SupportTicket).source || 'admin',
+      });
+    }
   } catch {
-    // Support tickets contain sender PII and stay protected without verified backend auth
-    return [];
+    // Ignore if admin token isn't active
   }
+
+  // 2. Public top-level support_tickets (accessible when signed in with Firebase Auth admin)
+  try {
+    const pubSnap = await getDocs(
+      query(collection(db, 'support_tickets'), orderBy('createdAt', 'desc'), limit(150))
+    );
+    publicInboxAccessible = true;
+    for (const d of pubSnap.docs) {
+      if (!merged.has(d.id)) {
+        merged.set(d.id, {
+          id: d.id,
+          ...(d.data() as SupportTicket),
+          source: 'public',
+        });
+      }
+    }
+  } catch {
+    // Top-level support_tickets remain protected from non-Firebase-Auth reads to avoid exposing PII
+  }
+
+  const tickets = Array.from(merged.values()).sort((a, b) =>
+    (b.createdAt || '').localeCompare(a.createdAt || '')
+  );
+  return { tickets, publicInboxAccessible };
+}
+
+export async function createAdminSupportTicket(
+  input: {
+    name: string;
+    email: string;
+    cardCode?: string;
+    subject: string;
+    message: string;
+  },
+  actorUid: string
+): Promise<SupportTicket> {
+  const check = validateSupportInquiry(input);
+  if (!check.valid) {
+    throw new Error(check.error || 'Please check the inquiry details.');
+  }
+  const id = generateActionId('sup');
+  const now = new Date().toISOString();
+  const record: SupportTicket = {
+    name: input.name.trim().slice(0, 120),
+    email: input.email.trim().slice(0, 254),
+    cardCode: input.cardCode ? normalizeCardCode(input.cardCode).slice(0, 32) : '',
+    subject: input.subject.trim().slice(0, 160),
+    message: input.message.trim().slice(0, 1500),
+    status: 'open',
+    source: 'admin',
+    createdAt: now,
+    updatedAt: now,
+  };
+  await setDoc(adminDoc('support_tickets', id), record);
+  await writeAuditLog({
+    actorType: 'admin',
+    actorId: actorUid,
+    action: 'support_ticket_logged',
+    entityType: 'support_ticket',
+    entityId: id,
+    summary: `Logged support inquiry "${record.subject}" from ${record.name}.`,
+  });
+  return { id, ...record };
 }
 
 export async function updateAbuseReportStatus(id: string, status: 'open' | 'reviewed' | 'resolved'): Promise<void> {
   await updateDoc(doc(db, 'abuse_reports', id), { status });
 }
 
-export async function updateSupportTicketStatus(id: string, status: 'open' | 'closed'): Promise<void> {
-  await updateDoc(doc(db, 'support_tickets', id), { status });
+export async function updateSupportTicketStatus(
+  id: string,
+  status: 'open' | 'closed',
+  source: 'public' | 'admin' = 'admin'
+): Promise<void> {
+  const now = new Date().toISOString();
+  const patch: Record<string, unknown> = {
+    status,
+    updatedAt: now,
+    resolvedAt: status === 'closed' ? now : '',
+  };
+  if (source === 'public') {
+    const wb = writeBatch(db);
+    const adminActionId = queueAdminCommand(wb, 'support_ticket_updated');
+    wb.update(doc(db, 'support_tickets', id), { ...patch, adminActionId });
+    await wb.commit();
+    return;
+  }
+  await updateDoc(adminDoc('support_tickets', id), patch);
+}
+
+export async function deleteAdminSupportTicket(id: string, actorUid: string): Promise<void> {
+  await deleteDoc(adminDoc('support_tickets', id));
+  await writeAuditLog({
+    actorType: 'admin',
+    actorId: actorUid,
+    action: 'support_ticket_deleted',
+    entityType: 'support_ticket',
+    entityId: id,
+    summary: `Removed support inquiry ${id}.`,
+  });
 }

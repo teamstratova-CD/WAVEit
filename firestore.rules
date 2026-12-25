@@ -37,6 +37,13 @@ service cloud.firestore {
         && isValidAdminToken(getAfter(/databases/$(database)/documents/admin_commands/$(actionId)).data.adminToken);
     }
 
+    function isAdminDeleteAuthorized(actionId) {
+      return isValidId(actionId)
+        && exists(/databases/$(database)/documents/admin_commands/$(actionId))
+        && get(/databases/$(database)/documents/admin_commands/$(actionId)).data.actionType == 'product_type_delete'
+        && isValidAdminToken(get(/databases/$(database)/documents/admin_commands/$(actionId)).data.adminToken);
+    }
+
     function incoming() {
       return request.resource.data;
     }
@@ -176,7 +183,7 @@ service cloud.firestore {
 
     function isValidPublicRedirect(d) {
       return d.keys().hasAll(['cardCode', 'cardStatus', 'destinationUrl', 'productTypeName', 'permanentUrl', 'scanCount', 'updatedAt'])
-        && d.keys().hasOnly(['cardCode', 'cardStatus', 'destinationUrl', 'destinationType', 'productTypeName', 'permanentUrl', 'scanCount', 'lastScannedAt', 'lastActionId', 'activatedAt', 'lastDestinationUpdateAt', 'suspendedAt', 'retiredAt', 'updatedAt'])
+        && d.keys().hasOnly(['cardCode', 'cardStatus', 'destinationUrl', 'destinationType', 'productTypeName', 'permanentUrl', 'scanCount', 'lastScannedAt', 'lastActionId', 'activatedAt', 'lastDestinationUpdateAt', 'suspendedAt', 'retiredAt', 'activeProfileId', 'activeProfileMode', 'updatedAt'])
         && isValidCardCode(d.cardCode)
         && d.cardStatus in ['unactivated', 'active', 'suspended', 'retired']
         && isValidRedirectUrl(d.destinationUrl)
@@ -190,6 +197,29 @@ service cloud.firestore {
         && isValidOptionalString(d, 'lastDestinationUpdateAt', 40)
         && isValidOptionalString(d, 'suspendedAt', 40)
         && isValidOptionalString(d, 'retiredAt', 40)
+        && isValidOptionalString(d, 'activeProfileId', 64)
+        && (!('activeProfileMode' in d) || d.activeProfileMode in ['card', 'redirect'])
+        && d.updatedAt is string && d.updatedAt.size() <= 40;
+    }
+
+    function isValidPublicProfile(d) {
+      return d.keys().hasAll(['cardCode', 'profileId', 'profileLabel', 'displayName', 'mode', 'accentColor', 'links', 'updatedAt'])
+        && d.keys().hasOnly(['cardCode', 'profileId', 'profileLabel', 'displayName', 'handle', 'role', 'company', 'bio', 'destinationUrl', 'mode', 'avatarUrl', 'accentColor', 'verifiedBadge', 'links', 'lastActionId', 'updatedAt'])
+        && isValidCardCode(d.cardCode)
+        && d.profileId is string && d.profileId.size() >= 1 && d.profileId.size() <= 64
+        && d.profileLabel is string && d.profileLabel.size() >= 1 && d.profileLabel.size() <= 60
+        && d.displayName is string && d.displayName.size() >= 1 && d.displayName.size() <= 80
+        && isValidOptionalString(d, 'handle', 40)
+        && isValidOptionalString(d, 'role', 80)
+        && isValidOptionalString(d, 'company', 80)
+        && isValidOptionalString(d, 'bio', 260)
+        && (!('destinationUrl' in d) || isValidRedirectUrl(d.destinationUrl))
+        && d.mode in ['card', 'redirect']
+        && (!('avatarUrl' in d) || isValidRedirectUrl(d.avatarUrl))
+        && d.accentColor is string && d.accentColor.matches('^#[0-9a-fA-F]{6}$')
+        && (!('verifiedBadge' in d) || d.verifiedBadge is bool)
+        && d.links is list && d.links.size() <= 12
+        && isValidOptionalString(d, 'lastActionId', 128)
         && d.updatedAt is string && d.updatedAt.size() <= 40;
     }
 
@@ -232,7 +262,7 @@ service cloud.firestore {
 
     function isValidOwnerVault(d) {
       return d.keys().hasAll(['vaultId', 'cardCode', 'destinationUrl', 'updatedAt'])
-        && d.keys().hasOnly(['vaultId', 'cardCode', 'productTypeName', 'permanentUrl', 'destinationUrl', 'destinationType', 'recoveryEmailMasked', 'history', 'activatedAt', 'lastDestinationUpdateAt', 'updatedAt'])
+        && d.keys().hasOnly(['vaultId', 'cardCode', 'productTypeName', 'permanentUrl', 'destinationUrl', 'destinationType', 'recoveryEmailMasked', 'history', 'profiles', 'activeProfileId', 'activatedAt', 'lastDestinationUpdateAt', 'updatedAt'])
         && isValidHash(d.vaultId)
         && isValidCardCode(d.cardCode)
         && isValidOptionalString(d, 'productTypeName', 120)
@@ -241,6 +271,8 @@ service cloud.firestore {
         && isValidOptionalString(d, 'destinationType', 60)
         && isValidOptionalString(d, 'recoveryEmailMasked', 120)
         && (!('history' in d) || (d.history is list && d.history.size() <= 20 && (d.history.size() == 0 || d.history[0] is map)))
+        && (!('profiles' in d) || (d.profiles is list && d.profiles.size() <= 12 && (d.profiles.size() == 0 || d.profiles[0] is map)))
+        && isValidOptionalString(d, 'activeProfileId', 64)
         && isValidOptionalString(d, 'activatedAt', 40)
         && isValidOptionalString(d, 'lastDestinationUpdateAt', 40)
         && d.updatedAt is string && d.updatedAt.size() <= 40;
@@ -251,7 +283,7 @@ service cloud.firestore {
         && d.keys().hasOnly(['actionId', 'cardCode', 'actionType', 'keyHash', 'authProof', 'newCredentialHash', 'newDestinationUrl', 'createdAt', 'expiresAt'])
         && isValidId(d.actionId)
         && isValidCardCode(d.cardCode)
-        && d.actionType in ['activate', 'update_destination', 'change_password']
+        && d.actionType in ['activate', 'update_destination', 'change_password', 'update_profile']
         && (!('keyHash' in d) || isValidHash(d.keyHash))
         && (!('authProof' in d) || isValidHash(d.authProof))
         && (!('newCredentialHash' in d) || isValidHash(d.newCredentialHash))
@@ -335,13 +367,19 @@ service cloud.firestore {
 
     function isValidSupportTicket(d) {
       return d.keys().hasAll(['name', 'email', 'subject', 'message', 'status', 'createdAt'])
-        && d.keys().hasOnly(['name', 'email', 'cardCode', 'subject', 'message', 'status', 'createdAt'])
+        && d.keys().hasOnly(['name', 'email', 'cardCode', 'subject', 'message', 'status', 'emailDelivered', 'emailProvider', 'source', 'adminActionId', 'resolvedAt', 'updatedAt', 'createdAt'])
         && d.name is string && d.name.size() >= 2 && d.name.size() <= 120
         && d.email is string && d.email.size() >= 5 && d.email.size() <= 254
         && isValidOptionalString(d, 'cardCode', 32)
         && d.subject is string && d.subject.size() >= 3 && d.subject.size() <= 160
         && d.message is string && d.message.size() >= 10 && d.message.size() <= 1500
         && d.status in ['open', 'closed']
+        && (!('emailDelivered' in d) || d.emailDelivered is bool)
+        && isValidOptionalString(d, 'emailProvider', 32)
+        && (!('source' in d) || d.source in ['public', 'admin'])
+        && isValidOptionalString(d, 'adminActionId', 128)
+        && isValidOptionalString(d, 'resolvedAt', 40)
+        && isValidOptionalString(d, 'updatedAt', 40)
         && d.createdAt is string && d.createdAt.size() <= 40;
     }
 
@@ -371,7 +409,10 @@ service cloud.firestore {
         isAdmin() ||
         ('adminActionId' in incoming() && isAdminAuthorizedAction(incoming().adminActionId))
       );
-      allow delete: if isValidId(slug) && isAdmin();
+      allow delete: if isValidId(slug) && (
+        isAdmin() ||
+        ('adminActionId' in existing() && isAdminDeleteAuthorized(existing().adminActionId))
+      );
     }
 
     match /admin_commands/{actionId} {
@@ -426,6 +467,12 @@ service cloud.firestore {
         allow get, list: if isValidAdminToken(adminToken);
         allow create: if isValidAdminToken(adminToken) && isValidId(logId) && isValidAuditLog(incoming());
         allow update, delete: if false;
+      }
+
+      match /support_tickets/{ticketId} {
+        allow get, list: if isValidAdminToken(adminToken);
+        allow create, update: if isValidAdminToken(adminToken) && isValidId(ticketId) && isValidSupportTicket(incoming());
+        allow delete: if isValidAdminToken(adminToken) && isValidId(ticketId);
       }
     }
 
@@ -497,8 +544,41 @@ service cloud.firestore {
           && getAfter(/databases/$(database)/documents/owner_commands/$(incoming().lastActionId)).data.cardCode == cardCode
           && getAfter(/databases/$(database)/documents/owner_commands/$(incoming().lastActionId)).data.newDestinationUrl == incoming().destinationUrl
           && getAfter(/databases/$(database)/documents/owner_commands/$(incoming().lastActionId)).data.authProof == get(/databases/$(database)/documents/card_auth_proofs/$(cardCode)).data.credentialHash
+        ) ||
+        // Atomic Digital Business Card active profile update authorized via owner_commands + card_auth_proofs hash match
+        (
+          existing().cardStatus == 'active'
+          && incoming().cardStatus == 'active'
+          && isValidRedirectUrl(incoming().destinationUrl)
+          && incoming().diff(existing()).affectedKeys().hasOnly(['destinationUrl', 'destinationType', 'activeProfileId', 'activeProfileMode', 'lastDestinationUpdateAt', 'updatedAt', 'lastActionId'])
+          && 'lastActionId' in incoming()
+          && existsAfter(/databases/$(database)/documents/owner_commands/$(incoming().lastActionId))
+          && getAfter(/databases/$(database)/documents/owner_commands/$(incoming().lastActionId)).data.actionType == 'update_profile'
+          && getAfter(/databases/$(database)/documents/owner_commands/$(incoming().lastActionId)).data.cardCode == cardCode
+          && getAfter(/databases/$(database)/documents/owner_commands/$(incoming().lastActionId)).data.authProof == get(/databases/$(database)/documents/card_auth_proofs/$(cardCode)).data.credentialHash
         )
       );
+    }
+
+    match /public_profiles/{cardCode} {
+      // Exact-code lookup only for the active public Digital Business Card profile (no listing/scraping)
+      allow get: if isValidCardCode(cardCode);
+      allow list: if isAdmin();
+      allow create, update: if isValidCardCode(cardCode)
+        && isValidPublicProfile(incoming())
+        && incoming().cardCode == cardCode
+        && (
+          isAdmin() ||
+          ('lastActionId' in incoming() && isAdminAuthorizedAction(incoming().lastActionId)) ||
+          (
+            'lastActionId' in incoming()
+            && existsAfter(/databases/$(database)/documents/owner_commands/$(incoming().lastActionId))
+            && getAfter(/databases/$(database)/documents/owner_commands/$(incoming().lastActionId)).data.actionType == 'update_profile'
+            && getAfter(/databases/$(database)/documents/owner_commands/$(incoming().lastActionId)).data.cardCode == cardCode
+            && getAfter(/databases/$(database)/documents/owner_commands/$(incoming().lastActionId)).data.authProof == get(/databases/$(database)/documents/card_auth_proofs/$(cardCode)).data.credentialHash
+          )
+        );
+      allow delete: if isValidCardCode(cardCode) && isAdmin();
     }
 
     match /activation_locks/{keyHash} {
@@ -581,7 +661,7 @@ service cloud.firestore {
           && get(/databases/$(database)/documents/activation_locks/$(incoming().keyHash)).data.keyStatus == 'unused'
         ) ||
         (
-          incoming().actionType in ['update_destination', 'change_password']
+          incoming().actionType in ['update_destination', 'change_password', 'update_profile']
           && 'authProof' in incoming()
           && exists(/databases/$(database)/documents/card_auth_proofs/$(incoming().cardCode))
           && get(/databases/$(database)/documents/card_auth_proofs/$(incoming().cardCode)).data.credentialHash == incoming().authProof
@@ -643,7 +723,7 @@ service cloud.firestore {
       allow update, delete: if false;
       allow create: if isValidId(logId) && isValidAuditLog(incoming()) && (
         isAdmin() ||
-        (incoming().actorType in ['owner', 'system'] && incoming().action in ['card_activated', 'destination_updated', 'password_changed'])
+        (incoming().actorType in ['owner', 'system'] && incoming().action in ['card_activated', 'destination_updated', 'password_changed', 'profile_updated'])
       );
     }
 
@@ -653,8 +733,13 @@ service cloud.firestore {
     }
 
     match /support_tickets/{ticketId} {
-      allow get, list, update, delete: if isAdmin();
+      allow get, list: if isAdmin();
       allow create: if isValidId(ticketId) && isValidSupportTicket(incoming()) && incoming().status == 'open';
+      allow update: if isValidId(ticketId) && isValidSupportTicket(incoming()) && (
+        isAdmin() ||
+        ('adminActionId' in incoming() && isAdminAuthorizedAction(incoming().adminActionId))
+      );
+      allow delete: if isValidId(ticketId) && isAdmin();
     }
   }
 }
