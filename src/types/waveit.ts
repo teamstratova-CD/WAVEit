@@ -78,6 +78,7 @@ export interface PublicRedirect {
   productTypeName: string;
   permanentUrl: string;
   scanCount: number;
+  lastScannedAt?: string;
   lastActionId?: string;
   activatedAt?: string;
   lastDestinationUpdateAt?: string;
@@ -91,6 +92,7 @@ export interface MergedProduct extends CardRecord {
   destinationUrl: string;
   destinationType?: string;
   scanCount: number;
+  lastScannedAt?: string;
   activatedAt?: string;
   lastDestinationUpdateAt?: string;
   suspendedAt?: string;
@@ -120,6 +122,16 @@ export interface CustomerRecord {
   notes?: string;
   createdAt: string;
   updatedAt: string;
+}
+
+export interface ActivationRegistration {
+  keyHash: string;
+  cardCode: string;
+  fullName: string;
+  email: string;
+  phone: string;
+  registeredAt: string;
+  actionId: string;
 }
 
 export interface ScanEvent {

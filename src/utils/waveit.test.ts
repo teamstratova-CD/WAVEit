@@ -25,6 +25,7 @@ import {
   setActiveAdminToken,
   getActiveAdminToken,
 } from './adminAuth';
+import { validateCustomerRegistration } from './registrationValidator';
 
 test('validateDestinationUrl accepts valid https and http URLs', () => {
   const okHttps = validateDestinationUrl('https://g.page/r/example/review');
@@ -191,4 +192,24 @@ test('adminAuth verifies configured credentials via PBKDF2-SHA256 and rejects in
   setActiveAdminToken(null);
   assert.equal(getActiveAdminToken(), null);
 });
+
+test('validateCustomerRegistration validates and normalizes full name, email, and phone', () => {
+  const ok = validateCustomerRegistration({
+    fullName: '  Alex   Sharma ',
+    email: '  Alex@Example.COM ',
+    phone: ' +91  98765 43210 ',
+  });
+  assert.equal(ok.valid, true);
+  assert.deepEqual(ok.normalized, {
+    fullName: 'Alex Sharma',
+    email: 'alex@example.com',
+    phone: '+91 98765 43210',
+  });
+
+  assert.equal(validateCustomerRegistration({ fullName: 'A', email: 'a@b.co', phone: '9876543210' }).valid, false);
+  assert.equal(validateCustomerRegistration({ fullName: 'Alex', email: 'not-an-email', phone: '9876543210' }).valid, false);
+  assert.equal(validateCustomerRegistration({ fullName: 'Alex', email: 'alex@example.com', phone: '12345' }).valid, false);
+  assert.equal(validateCustomerRegistration({ fullName: 'Alex', email: 'alex@example.com', phone: '98765abc10' }).valid, false);
+});
+
 

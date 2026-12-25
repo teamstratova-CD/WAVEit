@@ -1,7 +1,8 @@
 import React, { useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { ExternalLink, Eye, EyeOff } from 'lucide-react';
+import { ArrowLeft, ExternalLink, Eye, EyeOff } from 'lucide-react';
 import { PublicLayout } from '../components/PublicLayout';
+import { ActivationSteps } from '../components/ActivationSteps';
 import { useAuth } from '../components/AuthContext';
 import { completeCardActivation } from '../services/waveitApi';
 import { detectDestinationType, validateDestinationUrl } from '../utils/urlValidator';
@@ -30,7 +31,6 @@ export function ActivateSetupPage() {
   const [destinationType, setDestinationType] = useState('Auto-detect');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
-  const [recoveryEmail, setRecoveryEmail] = useState('');
   const [showPwd, setShowPwd] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
@@ -56,6 +56,30 @@ export function ActivateSetupPage() {
       </PublicLayout>
     );
   }
+
+  if (!activationDraft.customerDetails) {
+    return (
+      <PublicLayout minimal>
+        <div className="max-w-md mx-auto px-6 py-16">
+          <div className="bg-white border border-slate-200 rounded-2xl p-8 text-center space-y-4">
+            <h1 className="text-xl font-semibold text-[#0F172A]">Complete your details first</h1>
+            <p className="text-sm text-slate-600">
+              Please register your Full Name, Email, and Phone Number before configuring your
+              destination URL.
+            </p>
+            <Link
+              to={`/activate/${code}/details`}
+              className="inline-flex items-center justify-center px-5 py-2.5 rounded-lg bg-[#2563EB] text-white text-sm font-medium hover:bg-[#1D4ED8]"
+            >
+              Enter your details
+            </Link>
+          </div>
+        </div>
+      </PublicLayout>
+    );
+  }
+
+  const customerDetails = activationDraft.customerDetails;
 
   const previewCheck = destinationUrl.trim()
     ? validateDestinationUrl(destinationUrl, {
@@ -86,7 +110,8 @@ export function ActivateSetupPage() {
         destinationUrl,
         destinationType: detectedType || 'Website',
         password,
-        recoveryEmail: recoveryEmail.trim() || undefined,
+        customerDetails,
+        recoveryEmail: customerDetails.email,
       });
 
       if (!res.success || !res.vault || !res.credentialHash) {
@@ -135,11 +160,14 @@ export function ActivateSetupPage() {
             <span>{activationDraft.productTypeName}</span>
           </div>
 
+          <ActivationSteps current={3} />
+
           <h1 className="text-2xl font-bold tracking-[-0.02em] text-[#0F172A] mb-1.5">
-            Set your destination
+            Set your destination URL
           </h1>
           <p className="text-sm text-slate-600 mb-6">
-            Paste the link you want visitors to open when they scan or tap this product.
+            Step 3 of 3: Enter the link you want visitors to open when they scan or tap this
+            product.
           </p>
 
           <form onSubmit={handleSubmit} className="space-y-5">
@@ -149,7 +177,8 @@ export function ActivateSetupPage() {
               </label>
               <input
                 id="dest-url"
-                type="url"
+                type="text"
+                inputMode="url"
                 required
                 value={destinationUrl}
                 onChange={(e) => setDestinationUrl(e.target.value)}
@@ -244,26 +273,9 @@ export function ActivateSetupPage() {
                 />
               </div>
 
-              <div>
-                <label
-                  htmlFor="recovery-email"
-                  className="block text-sm font-medium text-slate-700 mb-1.5"
-                >
-                  Recovery email (optional)
-                </label>
-                <input
-                  id="recovery-email"
-                  type="email"
-                  value={recoveryEmail}
-                  onChange={(e) => setRecoveryEmail(e.target.value)}
-                  placeholder="you@business.com"
-                  className="w-full px-3.5 py-2.5 rounded-lg border border-slate-300 text-sm text-slate-900 outline-none focus:border-[#2563EB] focus:ring-2 focus:ring-[#2563EB]/20"
-                />
-                <p className="mt-1 text-xs text-slate-500">
-                  Only verified recovery emails can be used for automated resets when email service
-                  is connected.
-                </p>
-              </div>
+              <p className="text-xs text-slate-500">
+                Linked email: <strong className="text-slate-700">{customerDetails.email}</strong>
+              </p>
             </div>
 
             {error && (
@@ -272,13 +284,22 @@ export function ActivateSetupPage() {
               </p>
             )}
 
-            <button
-              type="submit"
-              disabled={submitting}
-              className="w-full py-3 rounded-lg bg-[#2563EB] text-white text-sm font-medium hover:bg-[#1D4ED8] transition-colors cursor-pointer disabled:opacity-60"
-            >
-              {submitting ? 'Activating product...' : 'Save and Activate'}
-            </button>
+            <div className="flex items-center gap-3">
+              <Link
+                to={`/activate/${code}/details`}
+                className="inline-flex items-center justify-center gap-1.5 px-4 py-3 rounded-lg border border-slate-300 text-slate-700 text-sm font-medium hover:bg-slate-50"
+              >
+                <ArrowLeft className="w-4 h-4" aria-hidden="true" />
+                Back
+              </Link>
+              <button
+                type="submit"
+                disabled={submitting}
+                className="flex-1 py-3 rounded-lg bg-[#2563EB] text-white text-sm font-medium hover:bg-[#1D4ED8] transition-colors cursor-pointer disabled:opacity-60"
+              >
+                {submitting ? 'Activating product...' : 'Save and Activate'}
+              </button>
+            </div>
           </form>
         </div>
       </div>

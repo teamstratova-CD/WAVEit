@@ -2,8 +2,6 @@ import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   ResponsiveContainer,
-  AreaChart,
-  Area,
   BarChart,
   Bar,
   XAxis,
@@ -16,17 +14,14 @@ import {
   listAuditLogs,
   listBatches,
   listMergedProducts,
-  listScanEvents,
   seedDefaultProductTypesIfEmpty,
 } from '../../services/waveitApi';
-import type { AuditLogEntry, Batch, MergedProduct, ScanEvent } from '../../types/waveit';
-import { aggregateScansByDay, countScansInWindow, countScansToday } from '../../utils/analytics';
+import type { AuditLogEntry, Batch, MergedProduct } from '../../types/waveit';
 import { calculateActivationRate } from '../../utils/statusLifecycle';
 
 export function AdminOverviewPage() {
   const [batches, setBatches] = useState<Batch[]>([]);
   const [products, setProducts] = useState<MergedProduct[]>([]);
-  const [scans, setScans] = useState<ScanEvent[]>([]);
   const [auditLogs, setAuditLogs] = useState<AuditLogEntry[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -36,13 +31,11 @@ export function AdminOverviewPage() {
       seedDefaultProductTypesIfEmpty().catch(() => 0),
       listBatches(),
       listMergedProducts(),
-      listScanEvents(500),
       listAuditLogs(),
     ])
-      .then(([, b, p, s, a]) => {
+      .then(([, b, p, a]) => {
         setBatches(b);
         setProducts(p);
-        setScans(s);
         setAuditLogs(a.slice(0, 8));
       })
       .catch(() => setError('Unable to load dashboard metrics. Please refresh.'))
@@ -57,10 +50,13 @@ export function AdminOverviewPage() {
   const eligibleCount = totalProducts - retiredCount;
   const activationRate = calculateActivationRate(activatedCount, eligibleCount);
   const totalScans = products.reduce((sum, p) => sum + (p.scanCount || 0), 0);
-  const scansToday = countScansToday(scans);
-  const scansThisMonth = countScansInWindow(scans, 30);
+  const scannedProducts = products.filter((p) => (p.scanCount || 0) > 0).length;
 
-  const dailySeries = aggregateScansByDay(scans, 14);
+  const topScannedChart = [...products]
+    .filter((p) => (p.scanCount || 0) > 0)
+    .sort((a, b) => (b.scanCount || 0) - (a.scanCount || 0))
+    .slice(0, 8)
+    .map((p) => ({ name: p.cardCode, scans: p.scanCount || 0 }));
 
   const byTypeMap = new Map<string, number>();
   for (const p of products) {
@@ -90,8 +86,7 @@ export function AdminOverviewPage() {
     { label: 'Suspended', value: suspendedCount },
     { label: 'Retired', value: retiredCount },
     { label: 'Total scans', value: totalScans },
-    { label: 'Scans today', value: scansToday },
-    { label: 'Scans (30 days)', value: scansThisMonth },
+    { label: 'Products scanned', value: scannedProducts },
     { label: 'Activation rate', value: `${activationRate}%` },
   ];
 
@@ -141,27 +136,27 @@ export function AdminOverviewPage() {
       {/* Charts */}
       <div className="grid lg:grid-cols-12 gap-6 mb-8">
         <div className="lg:col-span-8 bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-xl p-6">
-          <h2 className="text-sm font-semibold mb-1">Daily scan activity (last 14 days)</h2>
+          <h2 className="text-sm font-semibold mb-1">Most scanned products</h2>
           <p className="text-xs text-slate-500 dark:text-slate-400 mb-5">
-            Combined QR and NFC redirect events recorded from live traffic.
+            Live lifetime scan totals stored compactly on each product record.
           </p>
-          <div className="h-64">
-            <ResponsiveContainer width="100%" height="100%">
-              <AreaChart data={dailySeries}>
-                <defs>
-                  <linearGradient id="waveScanGrad" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="5%" stopColor="#2563EB" stopOpacity={0.22} />
-                    <stop offset="95%" stopColor="#2563EB" stopOpacity={0} />
-                  </linearGradient>
-                </defs>
-                <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" vertical={false} />
-                <XAxis dataKey="label" tick={{ fontSize: 11, fill: '#64748b' }} axisLine={false} tickLine={false} />
-                <YAxis allowDecimals={false} tick={{ fontSize: 11, fill: '#64748b' }} axisLine={false} tickLine={false} />
-                <Tooltip />
-                <Area type="monotone" dataKey="scans" stroke="#2563EB" strokeWidth={2} fill="url(#waveScanGrad)" />
-              </AreaChart>
-            </ResponsiveContainer>
-          </div>
+          {topScannedChart.length === 0 ? (
+            <div className="h-64 flex items-center justify-center text-sm text-slate-400">
+              No scans recorded yet
+            </div>
+          ) : (
+            <div className="h-64">
+              <ResponsiveContainer width="100%" height="100%">
+                <BarChart data={topScannedChart}>
+                  <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" vertical={false} />
+                  <XAxis dataKey="name" tick={{ fontSize: 11, fill: '#64748b' }} axisLine={false} tickLine={false} />
+                  <YAxis allowDecimals={false} tick={{ fontSize: 11, fill: '#64748b' }} axisLine={false} tickLine={false} />
+                  <Tooltip />
+                  <Bar dataKey="scans" fill="#2563EB" radius={[4, 4, 0, 0]} />
+                </BarChart>
+              </ResponsiveContainer>
+            </div>
+          )}
         </div>
 
         <div className="lg:col-span-4 bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-xl p-6">

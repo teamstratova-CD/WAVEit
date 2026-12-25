@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { KeyRound, ArrowRight } from 'lucide-react';
 import { PublicLayout } from '../components/PublicLayout';
+import { ActivationSteps } from '../components/ActivationSteps';
 import { useAuth } from '../components/AuthContext';
 import { getPublicRedirect, verifyActivationKey } from '../services/waveitApi';
 import { normalizeCardCode } from '../utils/codes';
@@ -74,7 +75,7 @@ export function ActivateCardPage() {
         productTypeName: res.card.productTypeName,
         permanentUrl: res.card.permanentUrl,
       });
-      navigate(`/activate/${code}/setup`);
+      navigate(`/activate/${code}/details`);
     } catch {
       setError('Unable to verify activation key right now. Please try again.');
     } finally {
@@ -92,11 +93,13 @@ export function ActivateCardPage() {
             <span>{productName}</span>
           </div>
 
+          <ActivationSteps current={1} />
+
           <h1 className="text-2xl font-bold tracking-[-0.02em] text-[#0F172A] mb-2">
             Activate your WAVEit product
           </h1>
           <p className="text-sm text-slate-600 leading-relaxed mb-6">
-            Enter the activation key provided with your product to get started.
+            Step 1 of 3: Enter the activation key provided with your product to verify ownership.
           </p>
 
           {loading ? (

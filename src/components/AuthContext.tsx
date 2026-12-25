@@ -19,6 +19,11 @@ export interface ActivationDraft {
   keyHash: string;
   productTypeName: string;
   permanentUrl: string;
+  customerDetails?: {
+    fullName: string;
+    email: string;
+    phone: string;
+  };
 }
 
 interface AuthContextValue {

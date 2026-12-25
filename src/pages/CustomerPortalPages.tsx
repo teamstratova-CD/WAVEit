@@ -1,14 +1,12 @@
 import React, { useState } from 'react';
 import { Link, Navigate, useNavigate } from 'react-router-dom';
-import { Copy, Download, ExternalLink, LogOut } from 'lucide-react';
+import { ExternalLink, LogOut } from 'lucide-react';
 import { BrandMark } from '../components/BrandMark';
-import { QrPreview } from '../components/QrPreview';
 import { StatusText } from '../components/StatusText';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { useAuth } from '../components/AuthContext';
 import { useToast } from '../components/ToastContext';
 import { changeOwnerPassword, updateOwnerDestination } from '../services/waveitApi';
-import { downloadQrPng, downloadQrSvg } from '../utils/qrEngine';
 import { isSafeDisplayHref, validateDestinationUrl } from '../utils/urlValidator';
 
 function CustomerShell({
@@ -95,21 +93,10 @@ function CustomerShell({
 
 export function CustomerDashboardPage() {
   const { ownerSession } = useAuth();
-  const { notify } = useToast();
 
   if (!ownerSession) return <Navigate to="/manage" replace />;
   const { cardCode, vault, redirect } = ownerSession;
-  const publicUrl = redirect.permanentUrl || `${window.location.origin}/c/${cardCode}`;
   const safeDest = isSafeDisplayHref(redirect.destinationUrl);
-
-  const copyPublicUrl = async () => {
-    try {
-      await navigator.clipboard.writeText(publicUrl);
-      notify('Public URL copied.', 'success');
-    } catch {
-      notify('Unable to copy URL.', 'error');
-    }
-  };
 
   return (
     <CustomerShell activeTab="dashboard">
@@ -170,56 +157,15 @@ export function CustomerDashboardPage() {
         </div>
       </div>
 
-      <div className="grid md:grid-cols-12 gap-6">
-        <div className="md:col-span-8 bg-white border border-slate-200 rounded-xl p-6 space-y-5">
-          <div>
-            <h2 className="text-sm font-semibold text-[#0F172A] mb-1">Current destination URL</h2>
-            <p className="text-sm text-slate-700 break-all bg-slate-50 border border-slate-200 rounded-lg px-3.5 py-2.5">
-              {redirect.destinationUrl || 'Not configured'}
-            </p>
-          </div>
-          <div>
-            <h2 className="text-sm font-semibold text-[#0F172A] mb-1">Permanent public URL</h2>
-            <div className="flex items-center gap-2">
-              <p className="flex-1 text-xs font-mono text-slate-700 break-all bg-slate-50 border border-slate-200 rounded-lg px-3.5 py-2.5">
-                {publicUrl}
-              </p>
-              <button
-                type="button"
-                onClick={copyPublicUrl}
-                aria-label="Copy public URL"
-                className="px-3 py-2.5 rounded-lg border border-slate-300 text-slate-700 hover:bg-slate-50 cursor-pointer shrink-0"
-              >
-                <Copy className="w-4 h-4" aria-hidden="true" />
-              </button>
-            </div>
-            <p className="text-xs text-slate-500 mt-1.5">
-              Updating your destination never changes this URL or requires reprinting your QR code.
-            </p>
-          </div>
-        </div>
-
-        <div className="md:col-span-4 bg-white border border-slate-200 rounded-xl p-6 flex flex-col items-center text-center">
-          <QrPreview value={publicUrl} size={156} />
-          <div className="flex items-center gap-2 mt-4 w-full">
-            <button
-              type="button"
-              onClick={() => downloadQrPng(cardCode, publicUrl)}
-              className="flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg border border-slate-300 text-xs font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
-            >
-              <Download className="w-3.5 h-3.5" aria-hidden="true" />
-              PNG
-            </button>
-            <button
-              type="button"
-              onClick={() => downloadQrSvg(cardCode, publicUrl)}
-              className="flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg border border-slate-300 text-xs font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
-            >
-              <Download className="w-3.5 h-3.5" aria-hidden="true" />
-              SVG
-            </button>
-          </div>
-        </div>
+      <div className="bg-white border border-slate-200 rounded-xl p-6 space-y-2">
+        <h2 className="text-sm font-semibold text-[#0F172A]">Current destination URL</h2>
+        <p className="text-sm text-slate-700 break-all bg-slate-50 border border-slate-200 rounded-lg px-3.5 py-2.5">
+          {redirect.destinationUrl || 'Not configured'}
+        </p>
+        <p className="text-xs text-slate-500 pt-1">
+          Changes take effect immediately whenever someone scans or taps your physical WAVEit
+          product.
+        </p>
       </div>
     </CustomerShell>
   );
@@ -306,7 +252,8 @@ export function CustomerDestinationPage() {
             </label>
             <input
               id="new-destination-url"
-              type="url"
+              type="text"
+              inputMode="url"
               required
               value={newUrl}
               onChange={(e) => setNewUrl(e.target.value)}

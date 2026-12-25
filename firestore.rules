@@ -176,7 +176,7 @@ service cloud.firestore {
 
     function isValidPublicRedirect(d) {
       return d.keys().hasAll(['cardCode', 'cardStatus', 'destinationUrl', 'productTypeName', 'permanentUrl', 'scanCount', 'updatedAt'])
-        && d.keys().hasOnly(['cardCode', 'cardStatus', 'destinationUrl', 'destinationType', 'productTypeName', 'permanentUrl', 'scanCount', 'lastActionId', 'activatedAt', 'lastDestinationUpdateAt', 'suspendedAt', 'retiredAt', 'updatedAt'])
+        && d.keys().hasOnly(['cardCode', 'cardStatus', 'destinationUrl', 'destinationType', 'productTypeName', 'permanentUrl', 'scanCount', 'lastScannedAt', 'lastActionId', 'activatedAt', 'lastDestinationUpdateAt', 'suspendedAt', 'retiredAt', 'updatedAt'])
         && isValidCardCode(d.cardCode)
         && d.cardStatus in ['unactivated', 'active', 'suspended', 'retired']
         && isValidRedirectUrl(d.destinationUrl)
@@ -184,6 +184,7 @@ service cloud.firestore {
         && d.productTypeName is string && d.productTypeName.size() <= 120
         && d.permanentUrl is string && d.permanentUrl.size() <= 512
         && d.scanCount is int && d.scanCount >= 0
+        && isValidOptionalString(d, 'lastScannedAt', 40)
         && isValidOptionalString(d, 'lastActionId', 128)
         && isValidOptionalString(d, 'activatedAt', 40)
         && isValidOptionalString(d, 'lastDestinationUpdateAt', 40)
@@ -209,11 +210,12 @@ service cloud.firestore {
 
     function isValidAdminCommand(d) {
       return d.keys().hasAll(['actionId', 'adminToken', 'actionType', 'createdAt'])
-        && d.keys().hasOnly(['actionId', 'adminToken', 'actionType', 'createdAt'])
+        && d.keys().hasOnly(['actionId', 'adminToken', 'actionType', 'createdAt', 'expiresAt'])
         && isValidId(d.actionId)
         && isValidHash(d.adminToken)
         && d.actionType is string && d.actionType.size() >= 2 && d.actionType.size() <= 80
-        && d.createdAt is string && d.createdAt.size() <= 40;
+        && d.createdAt is string && d.createdAt.size() <= 40
+        && (!('expiresAt' in d) || d.expiresAt is timestamp);
     }
 
     function isValidCardAuthProof(d) {
@@ -246,7 +248,7 @@ service cloud.firestore {
 
     function isValidOwnerCommand(d) {
       return d.keys().hasAll(['actionId', 'cardCode', 'actionType', 'createdAt'])
-        && d.keys().hasOnly(['actionId', 'cardCode', 'actionType', 'keyHash', 'authProof', 'newCredentialHash', 'newDestinationUrl', 'createdAt'])
+        && d.keys().hasOnly(['actionId', 'cardCode', 'actionType', 'keyHash', 'authProof', 'newCredentialHash', 'newDestinationUrl', 'createdAt', 'expiresAt'])
         && isValidId(d.actionId)
         && isValidCardCode(d.cardCode)
         && d.actionType in ['activate', 'update_destination', 'change_password']
@@ -254,7 +256,20 @@ service cloud.firestore {
         && (!('authProof' in d) || isValidHash(d.authProof))
         && (!('newCredentialHash' in d) || isValidHash(d.newCredentialHash))
         && (!('newDestinationUrl' in d) || isValidRedirectUrl(d.newDestinationUrl))
-        && d.createdAt is string && d.createdAt.size() <= 40;
+        && d.createdAt is string && d.createdAt.size() <= 40
+        && (!('expiresAt' in d) || d.expiresAt is timestamp);
+    }
+
+    function isValidActivationRegistration(d) {
+      return d.keys().hasAll(['keyHash', 'cardCode', 'fullName', 'email', 'phone', 'registeredAt', 'actionId'])
+        && d.keys().hasOnly(['keyHash', 'cardCode', 'fullName', 'email', 'phone', 'registeredAt', 'actionId'])
+        && isValidHash(d.keyHash)
+        && isValidCardCode(d.cardCode)
+        && d.fullName is string && d.fullName.size() >= 2 && d.fullName.size() <= 120
+        && d.email is string && d.email.size() >= 5 && d.email.size() <= 254
+        && d.phone is string && d.phone.size() >= 7 && d.phone.size() <= 40
+        && d.registeredAt is string && d.registeredAt.size() <= 40
+        && isValidId(d.actionId);
     }
 
     function isValidCustomer(d) {
@@ -452,7 +467,7 @@ service cloud.firestore {
         // Public non-blocking scan counter increment on active cards only
         (
           existing().cardStatus == 'active'
-          && incoming().diff(existing()).affectedKeys().hasOnly(['scanCount', 'updatedAt'])
+          && incoming().diff(existing()).affectedKeys().hasOnly(['scanCount', 'lastScannedAt', 'updatedAt'])
           && incoming().scanCount == existing().scanCount + 1
         ) ||
         // Atomic customer activation authorized via single-use activation_locks consumption
@@ -505,6 +520,19 @@ service cloud.firestore {
           && incoming().diff(existing()).affectedKeys().hasOnly(['keyStatus', 'consumedAt'])
         )
       );
+    }
+
+    match /activation_registrations/{keyHash} {
+      // Keyed by unguessable 256-bit keyHash so only the key holder or admin can fetch it (never listable publicly)
+      allow list: if isAdmin();
+      allow get: if isValidHash(keyHash);
+      allow create: if isValidHash(keyHash)
+        && isValidActivationRegistration(incoming())
+        && incoming().keyHash == keyHash
+        && get(/databases/$(database)/documents/activation_locks/$(keyHash)).data.keyStatus == 'unused'
+        && get(/databases/$(database)/documents/activation_locks/$(keyHash)).data.cardCode == incoming().cardCode
+        && getAfter(/databases/$(database)/documents/activation_locks/$(keyHash)).data.keyStatus == 'consumed';
+      allow update, delete: if isAdmin();
     }
 
     match /card_auth_proofs/{cardCode} {
@@ -592,11 +620,9 @@ service cloud.firestore {
     }
 
     match /scan_events/{eventId} {
+      // Disabled unbounded per-scan document creation to minimize Firestore storage growth.
       allow get, list, update, delete: if isAdmin();
-      allow create: if isValidId(eventId)
-        && isValidScanEvent(incoming())
-        && exists(/databases/$(database)/documents/public_redirects/$(incoming().cardCode))
-        && get(/databases/$(database)/documents/public_redirects/$(incoming().cardCode)).data.cardStatus == 'active';
+      allow create: if false;
     }
 
     match /destination_history/{historyId} {

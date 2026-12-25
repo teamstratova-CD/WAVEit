@@ -532,6 +532,11 @@ export function AdminProductDetailPage() {
             <div>
               <div className="text-xs text-slate-500">Total scans</div>
               <div className="font-bold tabular-nums text-lg mt-0.5">{product.scanCount}</div>
+              {product.lastScannedAt && (
+                <div className="text-[11px] text-slate-500 mt-0.5">
+                  Last scan: {new Date(product.lastScannedAt).toLocaleString()}
+                </div>
+              )}
             </div>
           </div>
 

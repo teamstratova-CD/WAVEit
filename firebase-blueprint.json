@@ -22,7 +22,8 @@
         "actionId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "adminToken": { "type": "string", "maxLength": 64, "pattern": "^[a-f0-9]{64}$" },
         "actionType": { "type": "string", "maxLength": 80 },
-        "createdAt": { "type": "string", "format": "date-time" }
+        "createdAt": { "type": "string", "format": "date-time" },
+        "expiresAt": { "type": "object", "description": "Firestore Timestamp used by TTL policy to auto-delete command proofs after 7 days." }
       },
       "required": ["actionId", "adminToken", "actionType", "createdAt"]
     },
@@ -143,6 +144,7 @@
         "productTypeName": { "type": "string", "maxLength": 120 },
         "permanentUrl": { "type": "string", "maxLength": 512 },
         "scanCount": { "type": "number" },
+        "lastScannedAt": { "type": "string", "format": "date-time" },
         "lastActionId": { "type": "string", "maxLength": 128 },
         "activatedAt": { "type": "string", "format": "date-time" },
         "lastDestinationUpdateAt": { "type": "string", "format": "date-time" },
@@ -214,9 +216,25 @@
         "authProof": { "type": "string", "maxLength": 64 },
         "newCredentialHash": { "type": "string", "maxLength": 64 },
         "newDestinationUrl": { "type": "string", "maxLength": 2048 },
-        "createdAt": { "type": "string", "format": "date-time" }
+        "createdAt": { "type": "string", "format": "date-time" },
+        "expiresAt": { "type": "object", "description": "Firestore Timestamp used by TTL policy to auto-delete command proofs after 7 days." }
       },
       "required": ["actionId", "cardCode", "actionType", "createdAt"]
+    },
+    "ActivationRegistration": {
+      "title": "ActivationRegistration",
+      "description": "Customer details registered during single-use card activation, keyed by unguessable keyHash.",
+      "type": "object",
+      "properties": {
+        "keyHash": { "type": "string", "maxLength": 64, "pattern": "^[a-f0-9]{64}$" },
+        "cardCode": { "type": "string", "maxLength": 32, "pattern": "^[A-Z0-9\\-]+$" },
+        "fullName": { "type": "string", "maxLength": 120 },
+        "email": { "type": "string", "maxLength": 254 },
+        "phone": { "type": "string", "maxLength": 40 },
+        "registeredAt": { "type": "string", "format": "date-time" },
+        "actionId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" }
+      },
+      "required": ["keyHash", "cardCode", "fullName", "email", "phone", "registeredAt", "actionId"]
     },
     "Customer": {
       "title": "Customer",
@@ -318,6 +336,7 @@
     "/cards/{cardCode}": { "schema": { "$ref": "#/entities/Card" }, "description": "Manufacturing product records (admin only)." },
     "/public_redirects/{cardCode}": { "schema": { "$ref": "#/entities/PublicRedirect" }, "description": "Minimal public redirect state without PII or secrets." },
     "/activation_locks/{keyHash}": { "schema": { "$ref": "#/entities/ActivationLock" }, "description": "Hashed single-use activation keys." },
+    "/activation_registrations/{keyHash}": { "schema": { "$ref": "#/entities/ActivationRegistration" }, "description": "Customer details captured during activation, keyed by keyHash." },
     "/card_auth_proofs/{cardCode}": { "schema": { "$ref": "#/entities/CardAuthProof" }, "description": "Hashed card owner credentials (admin only read)." },
     "/owner_vaults/{vaultId}": { "schema": { "$ref": "#/entities/OwnerVault" }, "description": "Secret-hash-keyed card owner portal state." },
     "/owner_commands/{actionId}": { "schema": { "$ref": "#/entities/OwnerCommand" }, "description": "Write-only proof docs for atomic owner transitions." },

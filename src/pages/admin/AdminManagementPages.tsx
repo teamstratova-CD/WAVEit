@@ -2,8 +2,6 @@ import React, { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import {
   ResponsiveContainer,
-  AreaChart,
-  Area,
   BarChart,
   Bar,
   XAxis,
@@ -25,7 +23,6 @@ import {
   listDomains,
   listMergedProducts,
   listProductTypes,
-  listScanEvents,
   listSupportTickets,
   saveCustomer,
   savePublicSettings,
@@ -44,10 +41,8 @@ import type {
   PlatformSettings,
   ProductType,
   QrErrorCorrection,
-  ScanEvent,
   SupportTicket,
 } from '../../types/waveit';
-import { aggregateScansByDay, countScansToday } from '../../utils/analytics';
 import { downloadCsv } from '../../utils/csvExport';
 
 // 1. Activation Keys
@@ -63,14 +58,58 @@ export function AdminActivationKeysPage() {
   }, []);
 
   const filtered = locks.filter((l) => filter === 'all' || l.keyStatus === filter);
+  const unusedCount = locks.filter((l) => l.keyStatus === 'unused').length;
+  const consumedCount = locks.filter((l) => l.keyStatus === 'consumed').length;
+  const revokedCount = locks.filter((l) => l.keyStatus === 'revoked').length;
+
+  const renderKeyStatusBadge = (status: ActivationLock['keyStatus']) => {
+    if (status === 'consumed') {
+      return (
+        <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800">
+          Consumed
+        </span>
+      );
+    }
+    if (status === 'revoked') {
+      return (
+        <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-red-100 text-red-800 dark:bg-red-950/60 dark:text-red-300 border border-red-200 dark:border-red-800">
+          Revoked
+        </span>
+      );
+    }
+    return (
+      <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-blue-100 text-blue-800 dark:bg-blue-950/60 dark:text-blue-300 border border-blue-200 dark:border-blue-800">
+        Unused
+      </span>
+    );
+  };
 
   return (
     <AdminLayout title="Activation Keys" breadcrumb="Admin / Activation Keys">
       <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
-        <p className="text-sm text-slate-600 dark:text-slate-400">
-          Activation keys are stored as SHA-256 hashes only. Plaintext keys are never retrievable
-          after one-time batch export.
-        </p>
+        <div>
+          <p className="text-sm text-slate-600 dark:text-slate-400">
+            Activation keys are stored as SHA-256 hashes only. Plaintext keys are never retrievable
+            after one-time batch export.
+          </p>
+          {!loading && (
+            <div className="mt-2 flex flex-wrap items-center gap-4 text-xs text-slate-500 dark:text-slate-400 tabular-nums">
+              <span>
+                Total: <strong className="text-slate-900 dark:text-white">{locks.length}</strong>
+              </span>
+              <span>
+                Unused: <strong className="text-blue-700 dark:text-blue-400">{unusedCount}</strong>
+              </span>
+              <span>
+                Consumed:{' '}
+                <strong className="text-emerald-700 dark:text-emerald-400">{consumedCount}</strong>
+              </span>
+              <span>
+                Revoked: <strong className="text-red-700 dark:text-red-400">{revokedCount}</strong>
+              </span>
+            </div>
+          )}
+        </div>
         <select
           aria-label="Filter key status"
           value={filter}
@@ -116,15 +155,15 @@ export function AdminActivationKeysPage() {
                   <td className="py-3 px-4 font-mono text-xs text-slate-500">
                     {l.keyHint || l.keyHash.slice(0, 8)}
                   </td>
-                  <td className="py-3 px-4 text-xs capitalize">{l.keyStatus}</td>
+                  <td className="py-3 px-4">{renderKeyStatusBadge(l.keyStatus)}</td>
                   <td className="py-3 px-4 text-xs text-slate-500 tabular-nums">
                     {new Date(l.createdAt).toLocaleDateString()}
                   </td>
-                  <td className="py-3 px-4 text-xs text-slate-500 tabular-nums">
+                  <td className="py-3 px-4 text-xs text-slate-500 tabular-nums whitespace-nowrap">
                     {l.consumedAt
-                      ? new Date(l.consumedAt).toLocaleDateString()
+                      ? new Date(l.consumedAt).toLocaleString()
                       : l.revokedAt
-                      ? new Date(l.revokedAt).toLocaleDateString()
+                      ? new Date(l.revokedAt).toLocaleString()
                       : '—'}
                   </td>
                   <td className="py-3 px-4 text-right">
@@ -388,36 +427,33 @@ export function AdminCustomerDetailPage() {
 
 // 3. Analytics
 export function AdminAnalyticsPage() {
-  const [scans, setScans] = useState<ScanEvent[]>([]);
   const [products, setProducts] = useState<MergedProduct[]>([]);
-  const [days, setDays] = useState(14);
 
   useEffect(() => {
-    Promise.all([listScanEvents(500), listMergedProducts()]).then(([s, p]) => {
-      setScans(s);
+    listMergedProducts().then((p) => {
       setProducts(p);
     });
   }, []);
 
-  const series = aggregateScansByDay(scans, days);
-  const deviceCounts = new Map<string, number>();
-  for (const s of scans) {
-    deviceCounts.set(s.deviceCategory, (deviceCounts.get(s.deviceCategory) ?? 0) + 1);
-  }
-  const devices = Array.from(deviceCounts.entries()).map(([device, count]) => ({ device, count }));
-  const topProducts = [...products].sort((a, b) => b.scanCount - a.scanCount).slice(0, 8);
+  const totalScans = products.reduce((s, p) => s + (p.scanCount || 0), 0);
+  const scannedCount = products.filter((p) => (p.scanCount || 0) > 0).length;
+  const topProducts = [...products].sort((a, b) => b.scanCount - a.scanCount).slice(0, 12);
+  const topChartData = topProducts
+    .filter((p) => p.scanCount > 0)
+    .slice(0, 8)
+    .map((p) => ({ name: p.cardCode, scans: p.scanCount }));
 
   const exportAnalytics = () => {
     downloadCsv(
-      'waveit-scan-analytics.csv',
-      ['Date', 'Product ID', 'Source', 'Device', 'Browser', 'Destination'],
-      scans.map((s) => [
-        s.scannedAt,
-        s.cardCode,
-        s.source,
-        s.deviceCategory,
-        s.browserCategory,
-        s.destinationSnapshot,
+      'waveit-scan-totals.csv',
+      ['Product ID', 'Type', 'Status', 'Destination', 'Total Scans', 'Last Scanned'],
+      topProducts.map((p) => [
+        p.cardCode,
+        p.productTypeName,
+        p.cardStatus,
+        p.destinationUrl,
+        p.scanCount,
+        p.lastScannedAt || '',
       ])
     );
   };
@@ -427,81 +463,50 @@ export function AdminAnalyticsPage() {
       title="Analytics"
       breadcrumb="Admin / Analytics"
       actions={
-        <div className="flex items-center gap-2">
-          <select
-            aria-label="Date range"
-            value={days}
-            onChange={(e) => setDays(Number(e.target.value))}
-            className="px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#111827] text-xs"
-          >
-            <option value={7}>Last 7 days</option>
-            <option value={14}>Last 14 days</option>
-            <option value={30}>Last 30 days</option>
-          </select>
-          <button
-            type="button"
-            onClick={exportAnalytics}
-            className="px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-medium cursor-pointer"
-          >
-            Export CSV
-          </button>
-        </div>
+        <button
+          type="button"
+          onClick={exportAnalytics}
+          className="px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-medium cursor-pointer"
+        >
+          Export CSV
+        </button>
       }
     >
       <div className="grid grid-cols-2 lg:grid-cols-3 gap-4 mb-6">
         <div className="bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-xl p-5">
-          <div className="text-xs text-slate-500">Total scan events</div>
-          <div className="text-3xl font-bold tabular-nums mt-1">
-            {products.reduce((s, p) => s + p.scanCount, 0)}
-          </div>
+          <div className="text-xs text-slate-500">Total scans</div>
+          <div className="text-3xl font-bold tabular-nums mt-1">{totalScans}</div>
         </div>
         <div className="bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-xl p-5">
-          <div className="text-xs text-slate-500">Scans today</div>
-          <div className="text-3xl font-bold tabular-nums mt-1">{countScansToday(scans)}</div>
+          <div className="text-xs text-slate-500">Products scanned</div>
+          <div className="text-3xl font-bold tabular-nums mt-1">{scannedCount}</div>
         </div>
         <div className="bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-xl p-5 col-span-2 lg:col-span-1">
-          <div className="text-xs text-slate-500">QR vs NFC note</div>
+          <div className="text-xs text-slate-500">Storage mode</div>
           <p className="text-xs text-slate-600 dark:text-slate-400 mt-1.5 leading-relaxed">
-            Combined unless source-specific URLs (`?source=qr` / `?source=nfc`) are printed and
-            programmed.
+            Lean tracking enabled: per-scan event logs are turned off to save storage while live
+            scan totals and last scan times remain active.
           </p>
         </div>
       </div>
 
-      <div className="grid lg:grid-cols-12 gap-6 mb-6">
-        <div className="lg:col-span-8 bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-xl p-6">
-          <h2 className="text-sm font-semibold mb-4">Scans over time</h2>
+      <div className="bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-xl p-6 mb-6">
+        <h2 className="text-sm font-semibold mb-4">Top scanned products</h2>
+        {topChartData.length === 0 ? (
+          <p className="text-sm text-slate-400 py-14 text-center">No scans recorded yet.</p>
+        ) : (
           <div className="h-64">
             <ResponsiveContainer width="100%" height="100%">
-              <AreaChart data={series}>
+              <BarChart data={topChartData}>
                 <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" vertical={false} />
-                <XAxis dataKey="label" tick={{ fontSize: 11, fill: '#64748b' }} axisLine={false} tickLine={false} />
+                <XAxis dataKey="name" tick={{ fontSize: 11, fill: '#64748b' }} axisLine={false} tickLine={false} />
                 <YAxis allowDecimals={false} tick={{ fontSize: 11, fill: '#64748b' }} axisLine={false} tickLine={false} />
                 <Tooltip />
-                <Area type="monotone" dataKey="scans" stroke="#2563EB" fill="#2563EB" fillOpacity={0.14} strokeWidth={2} />
-              </AreaChart>
+                <Bar dataKey="scans" fill="#2563EB" radius={[4, 4, 0, 0]} />
+              </BarChart>
             </ResponsiveContainer>
           </div>
-        </div>
-
-        <div className="lg:col-span-4 bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-xl p-6">
-          <h2 className="text-sm font-semibold mb-4">Device distribution</h2>
-          {devices.length === 0 ? (
-            <p className="text-sm text-slate-400 py-16 text-center">No scan events yet.</p>
-          ) : (
-            <div className="h-64">
-              <ResponsiveContainer width="100%" height="100%">
-                <BarChart data={devices}>
-                  <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" vertical={false} />
-                  <XAxis dataKey="device" tick={{ fontSize: 11, fill: '#64748b' }} />
-                  <YAxis allowDecimals={false} tick={{ fontSize: 11, fill: '#64748b' }} />
-                  <Tooltip />
-                  <Bar dataKey="count" fill="#0F172A" radius={[4, 4, 0, 0]} />
-                </BarChart>
-              </ResponsiveContainer>
-            </div>
-          )}
-        </div>
+        )}
       </div>
 
       <div className="bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-xl overflow-x-auto">
@@ -514,13 +519,14 @@ export function AdminAnalyticsPage() {
               <th className="py-3 px-4 font-medium">Card ID</th>
               <th className="py-3 px-4 font-medium">Type</th>
               <th className="py-3 px-4 font-medium">Destination</th>
+              <th className="py-3 px-4 font-medium">Last scanned</th>
               <th className="py-3 px-4 font-medium text-right">Scans</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
             {topProducts.length === 0 ? (
               <tr>
-                <td colSpan={4} className="py-8 text-center text-slate-500">
+                <td colSpan={5} className="py-8 text-center text-slate-500">
                   No products yet.
                 </td>
               </tr>
@@ -535,6 +541,9 @@ export function AdminAnalyticsPage() {
                   <td className="py-3 px-4 text-xs">{p.productTypeName}</td>
                   <td className="py-3 px-4 text-xs text-slate-500 max-w-sm truncate">
                     {p.destinationUrl || '—'}
+                  </td>
+                  <td className="py-3 px-4 text-xs text-slate-500 whitespace-nowrap">
+                    {p.lastScannedAt ? new Date(p.lastScannedAt).toLocaleString() : '—'}
                   </td>
                   <td className="py-3 px-4 text-right tabular-nums font-medium">{p.scanCount}</td>
                 </tr>

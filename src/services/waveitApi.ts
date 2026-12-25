@@ -13,12 +13,14 @@ import {
   writeBatch,
   runTransaction,
   increment,
+  Timestamp,
 } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType } from '../lib/firebase';
 import { getActiveAdminToken } from '../utils/adminAuth';
 import type {
   AbuseReport,
   ActivationLock,
+  ActivationRegistration,
   AuditLogEntry,
   Batch,
   CardRecord,
@@ -50,11 +52,7 @@ import {
   validatePasswordStrength,
 } from '../utils/crypto';
 import { detectDestinationType, validateDestinationUrl } from '../utils/urlValidator';
-import {
-  detectBrowserCategory,
-  detectDeviceCategory,
-  parseScanSource,
-} from '../utils/analytics';
+import { validateCustomerRegistration } from '../utils/registrationValidator';
 
 function requireAdminToken(): string {
   const token = getActiveAdminToken();
@@ -72,6 +70,12 @@ function adminDoc(name: string, id: string) {
   return doc(db, 'admin_workspace', requireAdminToken(), name, id);
 }
 
+const COMMAND_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+
+function buildCommandExpiresAt(): Timestamp {
+  return Timestamp.fromMillis(Date.now() + COMMAND_TTL_MS);
+}
+
 function queueAdminCommand(
   wb: ReturnType<typeof writeBatch>,
   actionType: string
@@ -82,6 +86,7 @@ function queueAdminCommand(
     adminToken: requireAdminToken(),
     actionType,
     createdAt: new Date().toISOString(),
+    expiresAt: buildCommandExpiresAt(),
   });
   return actionId;
 }
@@ -254,29 +259,17 @@ export async function getPublicRedirect(cardCode: string): Promise<PublicRedirec
 
 export async function recordPublicScanNonBlocking(
   card: PublicRedirect,
-  sourceParam: string | null
+  _sourceParam: string | null
 ): Promise<void> {
   const now = new Date().toISOString();
-  const eventId = generateActionId('scn');
-  const ua = typeof navigator !== 'undefined' ? navigator.userAgent : '';
-  const ref = typeof document !== 'undefined' ? (document.referrer || '').slice(0, 256) : '';
 
-  const incrementPromise = updateDoc(doc(db, 'public_redirects', card.cardCode), {
+  // Lean scan tracking: increment counter and update lastScannedAt on the existing
+  // public_redirects document instead of creating an unbounded scan_events doc per scan.
+  await updateDoc(doc(db, 'public_redirects', card.cardCode), {
     scanCount: increment(1),
+    lastScannedAt: now,
     updatedAt: now,
   }).catch(() => {});
-
-  const eventPromise = setDoc(doc(db, 'scan_events', eventId), {
-    cardCode: card.cardCode,
-    source: parseScanSource(sourceParam),
-    deviceCategory: detectDeviceCategory(ua),
-    browserCategory: detectBrowserCategory(ua),
-    referrer: ref,
-    destinationSnapshot: card.destinationUrl,
-    scannedAt: now,
-  }).catch(() => {});
-
-  await Promise.all([incrementPromise, eventPromise]);
 }
 
 // ---- Customer Activation Flow ----
@@ -328,9 +321,20 @@ export async function completeCardActivation(params: {
   destinationUrl: string;
   destinationType?: string;
   password: string;
+  customerDetails: {
+    fullName: string;
+    email: string;
+    phone: string;
+  };
   recoveryEmail?: string;
 }): Promise<{ success: boolean; vault?: OwnerVault; credentialHash?: string; error?: string }> {
   const code = normalizeCardCode(params.cardCode);
+  const regCheck = validateCustomerRegistration(params.customerDetails);
+  if (!regCheck.valid || !regCheck.normalized) {
+    return { success: false, error: regCheck.error || 'Please complete your customer details first.' };
+  }
+  const customerInfo = regCheck.normalized;
+
   const ownHosts = typeof window !== 'undefined' ? [window.location.host, window.location.hostname] : [];
   const urlCheck = validateDestinationUrl(params.destinationUrl, { cardCode: code, ownHosts });
   if (!urlCheck.valid) {
@@ -346,7 +350,8 @@ export async function completeCardActivation(params: {
   const actionId = generateActionId('actv');
   const now = new Date().toISOString();
   const destType = params.destinationType || detectDestinationType(urlCheck.normalizedUrl);
-  const recoveryMasked = params.recoveryEmail?.trim() ? maskEmail(params.recoveryEmail) : '';
+  const recoveryEmailSource = params.recoveryEmail?.trim() || customerInfo.email;
+  const recoveryMasked = recoveryEmailSource ? maskEmail(recoveryEmailSource) : '';
 
   try {
     let resultVault: OwnerVault | undefined;
@@ -354,6 +359,7 @@ export async function completeCardActivation(params: {
     await runTransaction(db, async (tx) => {
       const cardRef = doc(db, 'public_redirects', code);
       const lockRef = doc(db, 'activation_locks', params.keyHash);
+      const regRef = doc(db, 'activation_registrations', params.keyHash);
       const proofRef = doc(db, 'card_auth_proofs', code);
       const cmdRef = doc(db, 'owner_commands', actionId);
       const vaultRef = doc(db, 'owner_vaults', credentialHash);
@@ -383,11 +389,22 @@ export async function completeCardActivation(params: {
         keyHash: params.keyHash,
         newDestinationUrl: urlCheck.normalizedUrl,
         createdAt: now,
+        expiresAt: buildCommandExpiresAt(),
       });
 
       tx.update(lockRef, {
         keyStatus: 'consumed',
         consumedAt: now,
+      });
+
+      tx.set(regRef, {
+        keyHash: params.keyHash,
+        cardCode: code,
+        fullName: customerInfo.fullName,
+        email: customerInfo.email,
+        phone: customerInfo.phone,
+        registeredAt: now,
+        actionId,
       });
 
       tx.update(cardRef, {
@@ -535,6 +552,7 @@ export async function updateOwnerDestination(params: {
         authProof: params.credentialHash,
         newDestinationUrl: urlCheck.normalizedUrl,
         createdAt: now,
+        expiresAt: buildCommandExpiresAt(),
       });
 
       tx.update(cardRef, {
@@ -642,6 +660,7 @@ export async function changeOwnerPassword(params: {
         authProof: params.currentCredentialHash,
         newCredentialHash,
         createdAt: now,
+        expiresAt: buildCommandExpiresAt(),
       });
 
       tx.update(proofRef, {
@@ -1028,6 +1047,7 @@ async function fetchPublicRedirectsForCodes(codes: string[]): Promise<Map<string
 
 export async function listMergedProducts(options?: { batchId?: string }): Promise<MergedProduct[]> {
   try {
+    await syncActivationRegistrationsToAdmin().catch(() => {});
     const cardsRef = adminCol('cards');
     const cardQuery = options?.batchId
       ? query(cardsRef, where('batchId', '==', options.batchId), limit(500))
@@ -1045,6 +1065,7 @@ export async function listMergedProducts(options?: { batchId?: string }): Promis
         destinationUrl: r?.destinationUrl ?? '',
         destinationType: r?.destinationType ?? '',
         scanCount: r?.scanCount ?? 0,
+        lastScannedAt: r?.lastScannedAt,
         activatedAt: r?.activatedAt,
         lastDestinationUpdateAt: r?.lastDestinationUpdateAt,
         suspendedAt: r?.suspendedAt,
@@ -1061,6 +1082,7 @@ export async function listMergedProducts(options?: { batchId?: string }): Promis
 export async function getMergedProduct(cardCode: string): Promise<MergedProduct | null> {
   const code = normalizeCardCode(cardCode);
   try {
+    await syncActivationRegistrationsToAdmin(code).catch(() => {});
     const [cardSnap, redirSnap] = await Promise.all([
       getDoc(adminDoc('cards', code)),
       getDoc(doc(db, 'public_redirects', code)),
@@ -1074,6 +1096,7 @@ export async function getMergedProduct(cardCode: string): Promise<MergedProduct 
       destinationUrl: r?.destinationUrl ?? '',
       destinationType: r?.destinationType ?? '',
       scanCount: r?.scanCount ?? 0,
+      lastScannedAt: r?.lastScannedAt,
       activatedAt: r?.activatedAt,
       lastDestinationUpdateAt: r?.lastDestinationUpdateAt,
       suspendedAt: r?.suspendedAt,
@@ -1314,12 +1337,136 @@ export async function adminResetCustomerAccess(
   return { activationKey: newKey, keyHint };
 }
 
+async function fetchLiveActivationLocks(locks: ActivationLock[]): Promise<ActivationLock[]> {
+  const chunkSize = 30;
+  const liveMap = new Map<string, ActivationLock>();
+  for (let i = 0; i < locks.length; i += chunkSize) {
+    const slice = locks.slice(i, i + chunkSize);
+    const snaps = await Promise.all(
+      slice.map((lock) => getDoc(doc(db, 'activation_locks', lock.keyHash)).catch(() => null))
+    );
+    snaps.forEach((snap, idx) => {
+      if (snap && snap.exists()) {
+        liveMap.set(slice[idx].keyHash, snap.data() as ActivationLock);
+      }
+    });
+  }
+
+  const merged: ActivationLock[] = [];
+  const driftUpdates: Promise<unknown>[] = [];
+
+  for (const local of locks) {
+    const live = liveMap.get(local.keyHash);
+    if (!live) {
+      merged.push(local);
+      continue;
+    }
+    const next: ActivationLock = {
+      ...local,
+      keyStatus: live.keyStatus,
+      consumedAt: live.consumedAt ?? local.consumedAt,
+      revokedAt: live.revokedAt ?? local.revokedAt,
+    };
+    merged.push(next);
+
+    if (
+      live.keyStatus !== local.keyStatus ||
+      (live.consumedAt && live.consumedAt !== local.consumedAt) ||
+      (live.revokedAt && live.revokedAt !== local.revokedAt)
+    ) {
+      const patch: Record<string, string> = { keyStatus: live.keyStatus };
+      if (live.consumedAt) patch.consumedAt = live.consumedAt;
+      if (live.revokedAt) patch.revokedAt = live.revokedAt;
+      driftUpdates.push(updateDoc(adminDoc('activation_locks', local.keyHash), patch).catch(() => {}));
+    }
+  }
+
+  if (driftUpdates.length > 0) {
+    await Promise.all(driftUpdates);
+  }
+  return merged;
+}
+
+async function syncActivationRegistrationsToAdmin(targetCardCode?: string): Promise<void> {
+  const q = targetCardCode
+    ? query(adminCol('activation_locks'), where('cardCode', '==', normalizeCardCode(targetCardCode)), limit(20))
+    : query(adminCol('activation_locks'), orderBy('createdAt', 'desc'), limit(300));
+  const snap = await getDocs(q);
+  const rawLocks = snap.docs.map((d) => d.data() as ActivationLock);
+  if (rawLocks.length === 0) return;
+
+  const syncedLocks = await fetchLiveActivationLocks(rawLocks);
+  const consumedLocks = syncedLocks.filter((l) => l.keyStatus === 'consumed');
+  if (consumedLocks.length === 0) return;
+
+  const chunkSize = 20;
+  for (let i = 0; i < consumedLocks.length; i += chunkSize) {
+    const slice = consumedLocks.slice(i, i + chunkSize);
+    await Promise.all(
+      slice.map(async (lock) => {
+        try {
+          const customerId = `reg_${lock.cardCode}_${lock.keyHash.slice(0, 8)}`;
+          const [cardSnap, custSnap, regSnap] = await Promise.all([
+            getDoc(adminDoc('cards', lock.cardCode)),
+            getDoc(adminDoc('customers', customerId)),
+            getDoc(doc(db, 'activation_registrations', lock.keyHash)),
+          ]);
+          if (!regSnap.exists()) return;
+          const reg = regSnap.data() as ActivationRegistration;
+
+          const cardData = cardSnap.exists() ? (cardSnap.data() as CardRecord) : null;
+          const needsCustomer = !custSnap.exists();
+          const needsCardLink = Boolean(cardData && cardData.customerId !== customerId);
+          if (!needsCustomer && !needsCardLink) return;
+
+          const now = new Date().toISOString();
+          const wb = writeBatch(db);
+          if (needsCustomer) {
+            const record: CustomerRecord = {
+              id: customerId,
+              customerName: reg.fullName,
+              businessName: '',
+              email: reg.email,
+              emailVerified: false,
+              phone: reg.phone,
+              notes: `Registered during product activation (${reg.cardCode}).`,
+              createdAt: reg.registeredAt || now,
+              updatedAt: now,
+            };
+            wb.set(adminDoc('customers', customerId), record);
+            wb.set(adminDoc('audit_logs', generateActionId('log')), {
+              actorType: 'system',
+              actorId: reg.cardCode,
+              action: 'customer_registered',
+              entityType: 'customer',
+              entityId: customerId,
+              summary: `Linked newly activated product ${reg.cardCode} to customer "${reg.fullName}".`,
+              createdAt: now,
+            });
+          }
+          if (needsCardLink) {
+            wb.update(adminDoc('cards', lock.cardCode), {
+              customerId,
+              customerName: reg.fullName,
+              updatedAt: now,
+            });
+          }
+          await wb.commit();
+        } catch {
+          // Ignore individual sync hiccups so admin pages still render cleanly
+        }
+      })
+    );
+  }
+}
+
 export async function listActivationLocks(): Promise<ActivationLock[]> {
   try {
     const snap = await getDocs(
       query(adminCol('activation_locks'), orderBy('createdAt', 'desc'), limit(300))
     );
-    return snap.docs.map((d) => d.data() as ActivationLock);
+    const localLocks = snap.docs.map((d) => d.data() as ActivationLock);
+    return await fetchLiveActivationLocks(localLocks);
   } catch (error) {
     handleFirestoreError(error, OperationType.LIST, 'activation_locks');
   }
@@ -1327,6 +1474,7 @@ export async function listActivationLocks(): Promise<ActivationLock[]> {
 
 export async function listCustomers(): Promise<CustomerRecord[]> {
   try {
+    await syncActivationRegistrationsToAdmin().catch(() => {});
     const snap = await getDocs(query(adminCol('customers'), orderBy('createdAt', 'desc'), limit(200)));
     return snap.docs.map((d) => d.data() as CustomerRecord);
   } catch (error) {
@@ -1387,16 +1535,10 @@ export async function assignCustomerToCard(
   });
 }
 
-export async function listScanEvents(maxCount = 500): Promise<ScanEvent[]> {
-  try {
-    const snap = await getDocs(
-      query(collection(db, 'scan_events'), orderBy('scannedAt', 'desc'), limit(maxCount))
-    );
-    return snap.docs.map((d) => ({ id: d.id, ...(d.data() as ScanEvent) }));
-  } catch {
-    // Raw scan event logs remain protected when using client-side username/password mode
-    return [];
-  }
+export async function listScanEvents(_maxCount = 500): Promise<ScanEvent[]> {
+  // Per-scan event logging is disabled to save Firestore storage; aggregate scan counts
+  // and lastScannedAt timestamps are stored directly on each product's public_redirects doc.
+  return [];
 }
 
 export async function listDestinationHistory(cardCode?: string): Promise<DestinationHistoryEntry[]> {

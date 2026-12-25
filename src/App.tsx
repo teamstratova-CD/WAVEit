@@ -7,6 +7,7 @@ import { LandingPage } from './pages/LandingPage';
 import { RedirectPage } from './pages/RedirectPage';
 import { ActivateLookupPage } from './pages/ActivateLookupPage';
 import { ActivateCardPage } from './pages/ActivateCardPage';
+import { ActivateDetailsPage } from './pages/ActivateDetailsPage';
 import { ActivateSetupPage } from './pages/ActivateSetupPage';
 import { ActivateSuccessPage } from './pages/ActivateSuccessPage';
 import { ManageLoginPage } from './pages/ManageLoginPage';
@@ -72,6 +73,7 @@ export default function App() {
               <Route path="/c/:cardId" element={<RedirectPage />} />
               <Route path="/activate" element={<ActivateLookupPage />} />
               <Route path="/activate/:cardId" element={<ActivateCardPage />} />
+              <Route path="/activate/:cardId/details" element={<ActivateDetailsPage />} />
               <Route path="/activate/:cardId/setup" element={<ActivateSetupPage />} />
               <Route path="/activate/:cardId/success" element={<ActivateSuccessPage />} />
               <Route path="/manage" element={<ManageLoginPage />} />
