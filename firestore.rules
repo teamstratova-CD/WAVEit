@@ -163,7 +163,7 @@ service cloud.firestore {
 
     function isValidCard(d) {
       return d.keys().hasAll(['cardCode', 'batchId', 'productTypeSlug', 'permanentUrl', 'nfcStatus', 'createdAt', 'updatedAt'])
-        && d.keys().hasOnly(['cardCode', 'batchId', 'batchName', 'productTypeSlug', 'productTypeName', 'domainId', 'hostname', 'permanentUrl', 'customerId', 'customerName', 'nfcStatus', 'keyIssuedAt', 'keyReplacedCount', 'createdAt', 'updatedAt'])
+        && d.keys().hasOnly(['cardCode', 'batchId', 'batchName', 'productTypeSlug', 'productTypeName', 'domainId', 'hostname', 'permanentUrl', 'customerId', 'customerName', 'nfcStatus', 'keyIssuedAt', 'keyReplacedCount', 'historyChannelId', 'createdAt', 'updatedAt'])
         && isValidCardCode(d.cardCode)
         && d.batchId is string && d.batchId.size() <= 128
         && isValidOptionalString(d, 'batchName', 140)
@@ -177,6 +177,7 @@ service cloud.firestore {
         && d.nfcStatus in ['not_programmed', 'programmed', 'tested', 'locked']
         && isValidOptionalString(d, 'keyIssuedAt', 40)
         && (!('keyReplacedCount' in d) || (d.keyReplacedCount is int && d.keyReplacedCount >= 0))
+        && (!('historyChannelId' in d) || isValidHash(d.historyChannelId))
         && d.createdAt is string && d.createdAt.size() <= 40
         && d.updatedAt is string && d.updatedAt.size() <= 40;
     }
@@ -225,7 +226,7 @@ service cloud.firestore {
 
     function isValidActivationLock(d) {
       return d.keys().hasAll(['keyHash', 'cardCode', 'batchId', 'keyStatus', 'createdBy', 'createdAt'])
-        && d.keys().hasOnly(['keyHash', 'cardCode', 'batchId', 'keyStatus', 'keyHint', 'createdBy', 'createdAt', 'consumedAt', 'revokedAt', 'adminActionId'])
+        && d.keys().hasOnly(['keyHash', 'cardCode', 'batchId', 'keyStatus', 'keyHint', 'createdBy', 'createdAt', 'consumedAt', 'revokedAt', 'historyChannelId', 'adminActionId'])
         && isValidHash(d.keyHash)
         && isValidCardCode(d.cardCode)
         && d.batchId is string && d.batchId.size() <= 128
@@ -235,6 +236,7 @@ service cloud.firestore {
         && d.createdAt is string && d.createdAt.size() <= 40
         && isValidOptionalString(d, 'consumedAt', 40)
         && isValidOptionalString(d, 'revokedAt', 40)
+        && (!('historyChannelId' in d) || isValidHash(d.historyChannelId))
         && isValidOptionalString(d, 'adminActionId', 128);
     }
 
@@ -262,7 +264,7 @@ service cloud.firestore {
 
     function isValidOwnerVault(d) {
       return d.keys().hasAll(['vaultId', 'cardCode', 'destinationUrl', 'updatedAt'])
-        && d.keys().hasOnly(['vaultId', 'cardCode', 'ownerEmail', 'productTypeName', 'permanentUrl', 'destinationUrl', 'destinationType', 'recoveryEmailMasked', 'history', 'profiles', 'activeProfileId', 'activatedAt', 'lastDestinationUpdateAt', 'updatedAt'])
+        && d.keys().hasOnly(['vaultId', 'cardCode', 'ownerEmail', 'productTypeName', 'permanentUrl', 'destinationUrl', 'destinationType', 'recoveryEmailMasked', 'history', 'profiles', 'activeProfileId', 'historyChannelId', 'activatedAt', 'lastDestinationUpdateAt', 'updatedAt'])
         && isValidHash(d.vaultId)
         && isValidCardCode(d.cardCode)
         && isValidOptionalString(d, 'ownerEmail', 254)
@@ -274,6 +276,7 @@ service cloud.firestore {
         && (!('history' in d) || (d.history is list && d.history.size() <= 20 && (d.history.size() == 0 || d.history[0] is map)))
         && (!('profiles' in d) || (d.profiles is list && d.profiles.size() <= 12 && (d.profiles.size() == 0 || d.profiles[0] is map)))
         && isValidOptionalString(d, 'activeProfileId', 64)
+        && (!('historyChannelId' in d) || isValidHash(d.historyChannelId))
         && isValidOptionalString(d, 'activatedAt', 40)
         && isValidOptionalString(d, 'lastDestinationUpdateAt', 40)
         && d.updatedAt is string && d.updatedAt.size() <= 40;
@@ -343,14 +346,16 @@ service cloud.firestore {
 
     function isValidDestinationHistory(d) {
       return d.keys().hasAll(['cardCode', 'previousDestination', 'newDestination', 'changedByType', 'changedById', 'changedAt'])
-        && d.keys().hasOnly(['cardCode', 'previousDestination', 'newDestination', 'changedByType', 'changedById', 'changedAt', 'actionId'])
+        && d.keys().hasOnly(['cardCode', 'previousDestination', 'newDestination', 'changedByType', 'changedById', 'changedAt', 'actionId', 'actionType', 'profileLabel'])
         && isValidCardCode(d.cardCode)
         && isValidRedirectUrl(d.previousDestination)
         && isValidRedirectUrl(d.newDestination)
         && d.changedByType in ['owner', 'admin']
         && d.changedById is string && d.changedById.size() <= 128
         && d.changedAt is string && d.changedAt.size() <= 40
-        && isValidOptionalString(d, 'actionId', 128);
+        && isValidOptionalString(d, 'actionId', 128)
+        && isValidOptionalString(d, 'actionType', 60)
+        && isValidOptionalString(d, 'profileLabel', 60);
     }
 
     function isValidAuditLog(d) {
@@ -745,6 +750,32 @@ service cloud.firestore {
           && getAfter(/databases/$(database)/documents/owner_commands/$(incoming().actionId)).data.cardCode == incoming().cardCode
         )
       );
+    }
+
+    match /destination_history_channels/{channelId} {
+      // Capability-keyed per-card history channel (256-bit random channelId known only to Admin & card Owner)
+      allow read, write: if false;
+
+      match /entries/{entryId} {
+        allow get, list: if isValidHash(channelId) || isAdmin();
+        allow create: if isValidHash(channelId)
+          && isValidId(entryId)
+          && isValidDestinationHistory(incoming())
+          && (
+            isAdmin() ||
+            (
+              'actionId' in incoming()
+              && isAdminAuthorizedAction(incoming().actionId)
+            ) ||
+            (
+              incoming().changedByType == 'owner'
+              && 'actionId' in incoming()
+              && existsAfter(/databases/$(database)/documents/owner_commands/$(incoming().actionId))
+              && getAfter(/databases/$(database)/documents/owner_commands/$(incoming().actionId)).data.cardCode == incoming().cardCode
+            )
+          );
+        allow update, delete: if isAdmin();
+      }
     }
 
     match /audit_logs/{logId} {

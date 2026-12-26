@@ -17,6 +17,8 @@ import {
   listAuditLogs,
   listDestinationHistory,
   listMergedProducts,
+  subscribeDestinationHistoryForCard,
+  subscribePublicRedirect,
 } from '../../services/waveitApi';
 import type {
   AuditLogEntry,
@@ -41,9 +43,21 @@ export function AdminProductsPage() {
   const perPage = 25;
 
   useEffect(() => {
-    listMergedProducts()
-      .then(setProducts)
-      .finally(() => setLoading(false));
+    const fetchProducts = () => {
+      listMergedProducts()
+        .then(setProducts)
+        .finally(() => setLoading(false));
+    };
+    fetchProducts();
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') fetchProducts();
+    };
+    window.addEventListener('focus', onVisible);
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      window.removeEventListener('focus', onVisible);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
   }, []);
 
   const types = Array.from(new Set(products.map((p) => p.productTypeName || p.productTypeSlug)));
@@ -266,13 +280,13 @@ export function AdminProductDetailPage() {
     if (!id) return;
     setLoading(true);
     try {
-      const [p, hist, logs] = await Promise.all([
-        getMergedProduct(id),
-        listDestinationHistory(id),
-        listAuditLogs(id),
-      ]);
+      const p = await getMergedProduct(id);
       setProduct(p);
       setDestInput(p?.destinationUrl || '');
+      const [hist, logs] = await Promise.all([
+        listDestinationHistory(id, p?.historyChannelId),
+        listAuditLogs(id),
+      ]);
       setHistory(hist);
       setAudit(logs);
     } finally {
@@ -283,6 +297,43 @@ export function AdminProductDetailPage() {
   useEffect(() => {
     loadAll();
   }, [id]);
+
+  // Live subscription to scanCount, lastScannedAt, destinationUrl, and cardStatus
+  const liveCardCode = product?.cardCode ?? null;
+  const liveHistoryChannelId = product?.historyChannelId;
+  useEffect(() => {
+    if (!liveCardCode) return;
+    const unsubRedirect = subscribePublicRedirect(liveCardCode, (fresh) => {
+      if (!fresh) return;
+      setProduct((prev) => {
+        if (!prev || prev.cardCode !== fresh.cardCode) return prev;
+        return {
+          ...prev,
+          cardStatus: fresh.cardStatus,
+          destinationUrl: fresh.destinationUrl,
+          destinationType: fresh.destinationType,
+          scanCount: fresh.scanCount,
+          lastScannedAt: fresh.lastScannedAt,
+          activatedAt: fresh.activatedAt,
+          lastDestinationUpdateAt: fresh.lastDestinationUpdateAt,
+          suspendedAt: fresh.suspendedAt,
+          retiredAt: fresh.retiredAt,
+          updatedAt: fresh.updatedAt,
+        };
+      });
+    });
+
+    const unsubHistory = subscribeDestinationHistoryForCard(
+      liveCardCode,
+      liveHistoryChannelId,
+      setHistory
+    );
+
+    return () => {
+      unsubRedirect();
+      unsubHistory();
+    };
+  }, [liveCardCode, liveHistoryChannelId]);
 
   if (loading) {
     return (
@@ -641,13 +692,26 @@ export function AdminProductDetailPage() {
               ) : (
                 <div className="space-y-3 text-xs">
                   {history.map((h, i) => (
-                    <div key={h.id ?? i} className="pb-2 border-b border-slate-100 dark:border-slate-800">
+                    <div key={h.id ?? i} className="pb-2.5 border-b border-slate-100 dark:border-slate-800 space-y-0.5">
                       <div className="text-slate-400 tabular-nums">
                         {new Date(h.changedAt).toLocaleString()} · {h.changedByType}
+                        {h.actionType === 'profile_switched' && h.profileLabel
+                          ? ` · Profile: ${h.profileLabel}`
+                          : h.actionType === 'card_activated'
+                          ? ' · Activated'
+                          : h.profileLabel
+                          ? ` · ${h.profileLabel}`
+                          : ''}
                       </div>
-                      <div className="text-slate-800 dark:text-slate-200 break-all mt-0.5">
-                        {h.newDestination}
+                      <div className="text-slate-800 dark:text-slate-200 break-all">
+                        {h.newDestination ||
+                          (h.profileLabel ? `Smart Card: ${h.profileLabel}` : '—')}
                       </div>
+                      {h.previousDestination && (
+                        <div className="text-[11px] text-slate-400 break-all">
+                          Previous: {h.previousDestination}
+                        </div>
+                      )}
                     </div>
                   ))}
                 </div>

@@ -94,7 +94,7 @@ export function RedirectPage() {
       const sourceParam = searchParams.get('source');
       await Promise.race([
         recordPublicScanNonBlocking({ ...card, destinationUrl: check.normalizedUrl }, sourceParam),
-        new Promise<void>((r) => setTimeout(r, 550)),
+        new Promise<void>((r) => setTimeout(r, 1000)),
       ]);
 
       window.location.replace(check.normalizedUrl);

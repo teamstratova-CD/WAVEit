@@ -66,6 +66,7 @@ export interface CardRecord {
   nfcStatus: NfcStatus;
   keyIssuedAt?: string;
   keyReplacedCount?: number;
+  historyChannelId?: string;
   createdAt: string;
   updatedAt: string;
 }
@@ -111,6 +112,7 @@ export interface ActivationLock {
   createdAt: string;
   consumedAt?: string;
   revokedAt?: string;
+  historyChannelId?: string;
   adminActionId?: string;
 }
 
@@ -156,6 +158,8 @@ export interface DestinationHistoryEntry {
   changedById: string;
   changedAt: string;
   actionId?: string;
+  actionType?: string;
+  profileLabel?: string;
 }
 
 export interface AuditLogEntry {
@@ -242,6 +246,7 @@ export interface OwnerVault {
   }>;
   profiles?: DigitalProfile[];
   activeProfileId?: string;
+  historyChannelId?: string;
   activatedAt?: string;
   lastDestinationUpdateAt?: string;
   updatedAt: string;

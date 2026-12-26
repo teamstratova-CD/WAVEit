@@ -4,8 +4,22 @@ import type { OwnerVault, PublicRedirect } from '../types/waveit';
 import {
   setActiveAdminToken,
   verifyAdminCredentials,
+  verifyPersistedAdminToken,
   type AdminSessionUser,
 } from '../utils/adminAuth';
+import {
+  clearAdminSession,
+  clearOwnerSession,
+  loadAdminSession,
+  loadOwnerSession,
+  saveAdminSession,
+  saveOwnerSession,
+} from '../utils/sessionStorage';
+import {
+  getPublicRedirect,
+  restoreOwnerSessionFromRefs,
+  subscribePublicRedirect,
+} from '../services/waveitApi';
 
 export interface OwnerSession {
   cardCode: string;
@@ -29,6 +43,7 @@ export interface ActivationDraft {
 interface AuthContextValue {
   adminUser: AdminSessionUser | null;
   authReady: boolean;
+  ownerAuthReady: boolean;
   isAuthorizedAdmin: boolean;
   adminAuthError: string | null;
   signInAdmin: (username: string, password: string) => Promise<boolean>;
@@ -59,9 +74,9 @@ interface AuthContextValue {
 const AuthContext = createContext<AuthContextValue | null>(null);
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
-  // Kept strictly in memory (never written to localStorage/sessionStorage)
   const [adminUser, setAdminUser] = useState<AdminSessionUser | null>(null);
   const [authReady, setAuthReady] = useState(false);
+  const [ownerAuthReady, setOwnerAuthReady] = useState(false);
   const [isAuthorizedAdmin, setIsAuthorizedAdmin] = useState(false);
   const [adminAuthError, setAdminAuthError] = useState<string | null>(null);
 
@@ -77,19 +92,133 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     permanentUrl: string;
   } | null>(null);
 
+  // Hydrate and verify persisted Admin & Owner sessions before route guards redirect
   useEffect(() => {
+    let cancelled = false;
     testFirestoreConnection();
-    setAuthReady(true);
+
+    const hydrateAdmin = async () => {
+      const saved = loadAdminSession();
+      if (!saved) {
+        if (!cancelled) setAuthReady(true);
+        return;
+      }
+      const check = await verifyPersistedAdminToken(saved.adminToken);
+      if (cancelled) return;
+      if (check.valid && check.adminUser) {
+        setActiveAdminToken(saved.adminToken);
+        setAdminUser(check.adminUser);
+        setIsAuthorizedAdmin(true);
+      } else {
+        clearAdminSession();
+        setActiveAdminToken(null);
+      }
+      setAuthReady(true);
+    };
+
+    const hydrateOwner = async () => {
+      const saved = loadOwnerSession();
+      if (!saved) {
+        if (!cancelled) setOwnerAuthReady(true);
+        return;
+      }
+      try {
+        const restoredCards = await restoreOwnerSessionFromRefs({
+          ownerEmail: saved.ownerEmail,
+          emailKey: saved.emailKey,
+          cardRefs: saved.cardRefs,
+        });
+        if (cancelled) return;
+        if (restoredCards.length === 0) {
+          clearOwnerSession();
+          setOwnerAuthReady(true);
+          return;
+        }
+        const selected =
+          restoredCards.find((c) => c.cardCode === saved.activeCardCode) || restoredCards[0];
+        setOwnerEmail(saved.ownerEmail);
+        setOwnerEmailKey(saved.emailKey);
+        setOwnerCards(restoredCards);
+        setOwnerSessionState(selected);
+        // Refresh TTL & card refs list
+        saveOwnerSession({
+          ownerEmail: saved.ownerEmail,
+          emailKey: saved.emailKey,
+          activeCardCode: selected.cardCode,
+          cardRefs: restoredCards.map((c) => ({
+            cardCode: c.cardCode,
+            credentialHash: c.credentialHash,
+          })),
+        });
+      } catch {
+        // Keep user signed out if restoration fails unexpectedly
+        clearOwnerSession();
+      } finally {
+        if (!cancelled) setOwnerAuthReady(true);
+      }
+    };
+
+    hydrateAdmin();
+    hydrateOwner();
+
     return () => {
-      setActiveAdminToken(null);
+      cancelled = true;
     };
   }, []);
+
+  // Live Firestore subscription for the active owner card (instant scanCount & redirect updates)
+  const activeOwnerCardCode = ownerSession?.cardCode ?? null;
+  useEffect(() => {
+    if (!activeOwnerCardCode) return;
+
+    const applyFreshRedirect = (fresh: PublicRedirect | null) => {
+      if (!fresh) return;
+      setOwnerSessionState((prev) => {
+        if (!prev || prev.cardCode !== fresh.cardCode) return prev;
+        if (
+          prev.redirect.scanCount === fresh.scanCount &&
+          prev.redirect.lastScannedAt === fresh.lastScannedAt &&
+          prev.redirect.destinationUrl === fresh.destinationUrl &&
+          prev.redirect.cardStatus === fresh.cardStatus &&
+          prev.redirect.activeProfileId === fresh.activeProfileId &&
+          prev.redirect.activeProfileMode === fresh.activeProfileMode &&
+          prev.redirect.updatedAt === fresh.updatedAt
+        ) {
+          return prev;
+        }
+        return { ...prev, redirect: fresh };
+      });
+      setOwnerCards((prev) =>
+        prev.map((c) => (c.cardCode === fresh.cardCode ? { ...c, redirect: fresh } : c))
+      );
+    };
+
+    const unsubscribe = subscribePublicRedirect(activeOwnerCardCode, applyFreshRedirect);
+
+    // Fallback refresh when tab regains focus after sleeping
+    const refreshOnVisible = () => {
+      if (document.visibilityState === 'visible') {
+        getPublicRedirect(activeOwnerCardCode)
+          .then(applyFreshRedirect)
+          .catch(() => {});
+      }
+    };
+    window.addEventListener('focus', refreshOnVisible);
+    document.addEventListener('visibilitychange', refreshOnVisible);
+
+    return () => {
+      unsubscribe();
+      window.removeEventListener('focus', refreshOnVisible);
+      document.removeEventListener('visibilitychange', refreshOnVisible);
+    };
+  }, [activeOwnerCardCode]);
 
   const signInAdmin = useCallback(async (username: string, password: string) => {
     setAdminAuthError(null);
     try {
       const result = await verifyAdminCredentials(username, password);
       if (!result.valid || !result.adminToken || !result.adminUser) {
+        clearAdminSession();
         setActiveAdminToken(null);
         setAdminUser(null);
         setIsAuthorizedAdmin(false);
@@ -98,10 +227,15 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       }
 
       setActiveAdminToken(result.adminToken);
+      saveAdminSession({
+        adminToken: result.adminToken,
+        username: result.adminUser.username,
+      });
       setAdminUser(result.adminUser);
       setIsAuthorizedAdmin(true);
       return true;
     } catch {
+      clearAdminSession();
       setActiveAdminToken(null);
       setAdminUser(null);
       setIsAuthorizedAdmin(false);
@@ -111,6 +245,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const signOutAdminUser = useCallback(async () => {
+    clearAdminSession();
     setActiveAdminToken(null);
     setAdminUser(null);
     setIsAuthorizedAdmin(false);
@@ -124,6 +259,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const setOwnerSession = useCallback((session: OwnerSession | null) => {
     setOwnerSessionState(session);
     if (!session) {
+      clearOwnerSession();
       setOwnerCards([]);
       setOwnerEmail(null);
       setOwnerEmailKey(null);
@@ -146,16 +282,29 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       cards: OwnerSession[];
       activeCardCode?: string;
     }) => {
-      setOwnerEmail(params.ownerEmail);
-      setOwnerEmailKey(params.emailKey);
-      setOwnerCards(params.cards);
       const selected =
         (params.activeCardCode
           ? params.cards.find((c) => c.cardCode === params.activeCardCode)
           : undefined) ||
         params.cards[0] ||
         null;
+      setOwnerEmail(params.ownerEmail);
+      setOwnerEmailKey(params.emailKey);
+      setOwnerCards(params.cards);
       setOwnerSessionState(selected);
+      if (selected) {
+        saveOwnerSession({
+          ownerEmail: params.ownerEmail,
+          emailKey: params.emailKey,
+          activeCardCode: selected.cardCode,
+          cardRefs: params.cards.map((c) => ({
+            cardCode: c.cardCode,
+            credentialHash: c.credentialHash,
+          })),
+        });
+      } else {
+        clearOwnerSession();
+      }
     },
     []
   );
@@ -164,32 +313,66 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     (cardCode: string) => {
       setOwnerCards((prev) => {
         const match = prev.find((c) => c.cardCode === cardCode);
-        if (match) setOwnerSessionState(match);
+        if (match) {
+          setOwnerSessionState(match);
+          if (ownerEmail && ownerEmailKey) {
+            saveOwnerSession({
+              ownerEmail,
+              emailKey: ownerEmailKey,
+              activeCardCode: match.cardCode,
+              cardRefs: prev.map((c) => ({
+                cardCode: c.cardCode,
+                credentialHash: c.credentialHash,
+              })),
+            });
+          }
+        }
         return prev;
       });
     },
-    []
+    [ownerEmail, ownerEmailKey]
   );
 
   const updateActiveOwnerCard = useCallback(
     (session: OwnerSession, nextEmailKey?: string) => {
       setOwnerSessionState(session);
+      const effectiveEmailKey = nextEmailKey || ownerEmailKey;
+      const effectiveEmail = ownerEmail || session.vault.ownerEmail || '';
       setOwnerCards((prev) => {
-        if (prev.length === 0) return [session];
-        const idx = prev.findIndex((c) => c.cardCode === session.cardCode);
-        if (idx === -1) return [...prev, session];
-        const next = [...prev];
-        next[idx] = session;
+        let next: OwnerSession[];
+        if (prev.length === 0) {
+          next = [session];
+        } else {
+          const idx = prev.findIndex((c) => c.cardCode === session.cardCode);
+          if (idx === -1) {
+            next = [...prev, session];
+          } else {
+            next = [...prev];
+            next[idx] = session;
+          }
+        }
+        if (effectiveEmail && effectiveEmailKey) {
+          saveOwnerSession({
+            ownerEmail: effectiveEmail,
+            emailKey: effectiveEmailKey,
+            activeCardCode: session.cardCode,
+            cardRefs: next.map((c) => ({
+              cardCode: c.cardCode,
+              credentialHash: c.credentialHash,
+            })),
+          });
+        }
         return next;
       });
       if (nextEmailKey) {
         setOwnerEmailKey(nextEmailKey);
       }
     },
-    []
+    [ownerEmail, ownerEmailKey]
   );
 
   const signOutOwner = useCallback(() => {
+    clearOwnerSession();
     setOwnerSessionState(null);
     setOwnerCards([]);
     setOwnerEmail(null);
@@ -201,6 +384,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       value={{
         adminUser,
         authReady,
+        ownerAuthReady,
         isAuthorizedAdmin,
         adminAuthError,
         signInAdmin,

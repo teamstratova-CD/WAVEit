@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { Eye, EyeOff, Lock } from 'lucide-react';
 import { PublicLayout } from '../components/PublicLayout';
@@ -8,13 +8,37 @@ import { loginOwnerByEmail } from '../services/waveitApi';
 export function ManageLoginPage() {
   const { cardId } = useParams<{ cardId?: string }>();
   const navigate = useNavigate();
-  const { setOwnerAuthSession } = useAuth();
+  const { ownerAuthReady, ownerSession, ownerCards, switchOwnerCard, setOwnerAuthSession } =
+    useAuth();
 
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [showPwd, setShowPwd] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
+
+  useEffect(() => {
+    if (!ownerAuthReady || !ownerSession) return;
+    if (!cardId) {
+      navigate('/customer/dashboard', { replace: true });
+      return;
+    }
+    const normalized = cardId.trim().toUpperCase();
+    if (ownerCards.some((c) => c.cardCode === normalized)) {
+      switchOwnerCard(normalized);
+      navigate('/customer/dashboard', { replace: true });
+    }
+  }, [ownerAuthReady, ownerSession, ownerCards, cardId, navigate, switchOwnerCard]);
+
+  if (!ownerAuthReady) {
+    return (
+      <PublicLayout minimal>
+        <div className="max-w-md mx-auto px-6 py-24 text-center text-sm text-slate-500">
+          Checking your session...
+        </div>
+      </PublicLayout>
+    );
+  }
 
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();

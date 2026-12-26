@@ -17,8 +17,16 @@ export function CustomerShell({
   activeTab: 'dashboard' | 'profiles' | 'destination' | 'analytics' | 'security';
   children: React.ReactNode;
 }) {
-  const { ownerSession, ownerCards, switchOwnerCard, signOutOwner } = useAuth();
+  const { ownerSession, ownerAuthReady, ownerCards, switchOwnerCard, signOutOwner } = useAuth();
   const navigate = useNavigate();
+
+  if (!ownerAuthReady) {
+    return (
+      <div className="min-h-screen bg-[#F8FAFC] flex items-center justify-center text-sm text-slate-500">
+        Restoring your session...
+      </div>
+    );
+  }
 
   if (!ownerSession) {
     return <Navigate to="/manage" replace />;
@@ -125,7 +133,15 @@ export function CustomerShell({
 }
 
 export function CustomerDashboardPage() {
-  const { ownerSession } = useAuth();
+  const { ownerSession, ownerAuthReady } = useAuth();
+
+  if (!ownerAuthReady) {
+    return (
+      <div className="min-h-screen bg-[#F8FAFC] flex items-center justify-center text-sm text-slate-500">
+        Restoring your session...
+      </div>
+    );
+  }
 
   if (!ownerSession) return <Navigate to="/manage" replace />;
   const { cardCode, vault, redirect } = ownerSession;
@@ -262,7 +278,7 @@ export function CustomerDashboardPage() {
 }
 
 export function CustomerDestinationPage() {
-  const { ownerSession, updateActiveOwnerCard } = useAuth();
+  const { ownerSession, ownerAuthReady, updateActiveOwnerCard } = useAuth();
   const { notify } = useToast();
   const [newUrl, setNewUrl] = useState(ownerSession?.redirect.destinationUrl || '');
   const [confirmOpen, setConfirmOpen] = useState(false);
@@ -274,6 +290,14 @@ export function CustomerDestinationPage() {
     setError('');
     setConfirmOpen(false);
   }, [ownerSession?.cardCode, ownerSession?.redirect.destinationUrl]);
+
+  if (!ownerAuthReady) {
+    return (
+      <div className="min-h-screen bg-[#F8FAFC] flex items-center justify-center text-sm text-slate-500">
+        Restoring your session...
+      </div>
+    );
+  }
 
   if (!ownerSession) return <Navigate to="/manage" replace />;
 
@@ -387,7 +411,14 @@ export function CustomerDestinationPage() {
 }
 
 export function CustomerAnalyticsPage() {
-  const { ownerSession } = useAuth();
+  const { ownerSession, ownerAuthReady } = useAuth();
+  if (!ownerAuthReady) {
+    return (
+      <div className="min-h-screen bg-[#F8FAFC] flex items-center justify-center text-sm text-slate-500">
+        Restoring your session...
+      </div>
+    );
+  }
   if (!ownerSession) return <Navigate to="/manage" replace />;
 
   const { vault, redirect } = ownerSession;
@@ -409,7 +440,11 @@ export function CustomerAnalyticsPage() {
           {redirect.scanCount ?? 0}
         </div>
         <p className="text-xs text-slate-500 mt-2">
-          Note: QR and NFC taps share the same permanent URL unless source-specific links are used.
+          {redirect.lastScannedAt
+            ? `Last scanned: ${new Date(redirect.lastScannedAt).toLocaleString()}. `
+            : ''}
+          Updates live whenever your product is scanned. QR and NFC taps share the same permanent
+          URL unless source-specific links are used.
         </p>
       </div>
 
@@ -442,12 +477,20 @@ export function CustomerAnalyticsPage() {
 }
 
 export function CustomerSecurityPage() {
-  const { ownerSession, ownerCards, ownerEmail, ownerEmailKey, updateActiveOwnerCard } = useAuth();
+  const { ownerSession, ownerAuthReady, ownerCards, ownerEmail, ownerEmailKey, updateActiveOwnerCard } = useAuth();
   const { notify } = useToast();
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
+
+  if (!ownerAuthReady) {
+    return (
+      <div className="min-h-screen bg-[#F8FAFC] flex items-center justify-center text-sm text-slate-500">
+        Restoring your session...
+      </div>
+    );
+  }
 
   if (!ownerSession) return <Navigate to="/manage" replace />;
 

@@ -36,7 +36,7 @@ function makeLinkId(): string {
 }
 
 export function CustomerProfilesPage() {
-  const { ownerSession, updateActiveOwnerCard } = useAuth();
+  const { ownerAuthReady, ownerSession, updateActiveOwnerCard } = useAuth();
   const { notify } = useToast();
 
   const initialProfiles = useMemo<DigitalProfile[]>(() => {
@@ -93,6 +93,14 @@ export function CustomerProfilesPage() {
     setError('');
     setDeleteTarget(null);
   }, [ownerSession?.cardCode, initialProfiles]);
+
+  if (!ownerAuthReady) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-[#F8FAFC] text-sm text-slate-500">
+        Restoring your session...
+      </div>
+    );
+  }
 
   if (!ownerSession) {
     return <Navigate to="/manage" replace />;

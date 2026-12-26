@@ -115,7 +115,31 @@ export async function verifyAdminCredentials(
   };
 }
 
-// Strictly in-memory session token (never persisted to localStorage or sessionStorage)
+/**
+ * Re-verifies a persisted session token against the one-way SHA-256 verifier.
+ */
+export async function verifyPersistedAdminToken(token: string): Promise<{
+  valid: boolean;
+  adminUser?: AdminSessionUser;
+}> {
+  if (!/^[a-f0-9]{64}$/.test(token)) {
+    return { valid: false };
+  }
+  const candidateVerifier = await deriveAdminVerifier(token);
+  if (!timingSafeEqualHex(candidateVerifier, ADMIN_CREDENTIAL_VERIFIER)) {
+    return { valid: false };
+  }
+  return {
+    valid: true,
+    adminUser: {
+      uid: `admin_${ADMIN_USERNAME_NORMALIZED}`,
+      username: ADMIN_DISPLAY_USERNAME,
+      displayName: ADMIN_DISPLAY_USERNAME,
+      role: 'super_admin',
+    },
+  };
+}
+
 let activeAdminToken: string | null = null;
 
 export function setActiveAdminToken(token: string | null): void {
@@ -125,3 +149,4 @@ export function setActiveAdminToken(token: string | null): void {
 export function getActiveAdminToken(): string | null {
   return activeAdminToken;
 }
+

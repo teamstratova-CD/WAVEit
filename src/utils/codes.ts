@@ -62,3 +62,11 @@ export function maskEmail(email: string): string {
   const domain = trimmed.slice(atIndex + 1);
   return `${local[0]}${'*'.repeat(Math.min(Math.max(local.length - 1, 2), 5))}@${domain}`;
 }
+
+export function generateHistoryChannelId(): string {
+  const bytes = getCryptoRandomValues(32);
+  return Array.from(bytes)
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('');
+}
+

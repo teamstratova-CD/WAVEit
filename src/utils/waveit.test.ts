@@ -4,6 +4,7 @@ import { validateDestinationUrl, detectDestinationType } from './urlValidator';
 import {
   generateCardCode,
   generateActivationKey,
+  generateHistoryChannelId,
   normalizeCardCode,
   normalizeActivationKey,
   buildPermanentUrl,
@@ -48,6 +49,17 @@ import {
   DEFAULT_SUPPORT_EMAIL,
   validateSupportInquiry,
 } from './supportEmail';
+import {
+  ADMIN_SESSION_STORAGE_KEY,
+  clearAdminSession,
+  clearOwnerSession,
+  loadAdminSession,
+  loadOwnerSession,
+  OWNER_SESSION_STORAGE_KEY,
+  saveAdminSession,
+  saveOwnerSession,
+  type StorageLike,
+} from './sessionStorage';
 
 test('validateDestinationUrl accepts valid https and http URLs', () => {
   const okHttps = validateDestinationUrl('https://g.page/r/example/review');
@@ -334,6 +346,81 @@ test('supportEmail validates inquiries and builds pre-filled mailto fallback URL
   assert.ok(mailto.startsWith('mailto:teamstratova%40gmail.com?'));
   assert.ok(mailto.includes('WV8K4M2X'));
   assert.ok(mailto.includes('sup_123'));
+});
+
+test('sessionStorage helpers persist, expire, validate, and clear admin and owner sessions safely', () => {
+  const createMemoryStorage = (): StorageLike & { store: Map<string, string> } => {
+    const store = new Map<string, string>();
+    return {
+      store,
+      getItem: (k) => store.get(k) ?? null,
+      setItem: (k, v) => {
+        store.set(k, v);
+      },
+      removeItem: (k) => {
+        store.delete(k);
+      },
+    };
+  };
+
+  const mem = createMemoryStorage();
+  const token = 'a'.repeat(64);
+  const emailKey = 'b'.repeat(64);
+  const credHash = 'c'.repeat(64);
+  const now = 1_700_000_000_000;
+
+  saveAdminSession({ adminToken: token, username: 'Shashank', ttlMs: 1000 }, mem, now);
+  assert.equal(loadAdminSession(mem, now + 500)?.adminToken, token);
+  assert.equal(loadAdminSession(mem, now + 1500), null);
+  assert.equal(mem.store.has(ADMIN_SESSION_STORAGE_KEY), false);
+
+  saveAdminSession({ adminToken: token, username: 'Shashank' }, mem, now);
+  clearAdminSession(mem);
+  assert.equal(loadAdminSession(mem, now), null);
+
+  mem.setItem(ADMIN_SESSION_STORAGE_KEY, '{"version":1,"adminToken":"bad"}');
+  assert.equal(loadAdminSession(mem, now), null);
+  assert.equal(mem.store.has(ADMIN_SESSION_STORAGE_KEY), false);
+
+  saveOwnerSession(
+    {
+      ownerEmail: 'Owner@Example.com',
+      emailKey,
+      activeCardCode: 'WV123456',
+      cardRefs: [{ cardCode: 'WV123456', credentialHash: credHash }],
+      ttlMs: 1000,
+    },
+    mem,
+    now
+  );
+  const loadedOwner = loadOwnerSession(mem, now + 200);
+  assert.equal(loadedOwner?.ownerEmail, 'owner@example.com');
+  assert.equal(loadedOwner?.activeCardCode, 'WV123456');
+  assert.equal(loadedOwner?.cardRefs.length, 1);
+
+  assert.equal(loadOwnerSession(mem, now + 2000), null);
+  assert.equal(mem.store.has(OWNER_SESSION_STORAGE_KEY), false);
+
+  saveOwnerSession(
+    {
+      ownerEmail: 'owner@example.com',
+      emailKey,
+      activeCardCode: 'WV123456',
+      cardRefs: [{ cardCode: 'WV123456', credentialHash: credHash }],
+    },
+    mem,
+    now
+  );
+  clearOwnerSession(mem);
+  assert.equal(loadOwnerSession(mem, now), null);
+});
+
+test('generateHistoryChannelId produces unique 256-bit lowercase hex capability IDs', () => {
+  const c1 = generateHistoryChannelId();
+  const c2 = generateHistoryChannelId();
+  assert.match(c1, /^[a-f0-9]{64}$/);
+  assert.match(c2, /^[a-f0-9]{64}$/);
+  assert.notEqual(c1, c2);
 });
 
 

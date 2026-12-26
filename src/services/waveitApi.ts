@@ -14,6 +14,7 @@ import {
   writeBatch,
   runTransaction,
   increment,
+  onSnapshot,
   Timestamp,
 } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType } from '../lib/firebase';
@@ -47,6 +48,7 @@ import {
   generateActionId,
   generateActivationKey,
   generateCardCode,
+  generateHistoryChannelId,
   getKeyHint,
   maskEmail,
   normalizeCardCode,
@@ -330,6 +332,28 @@ export async function getPublicRedirect(cardCode: string): Promise<PublicRedirec
   }
 }
 
+export function subscribePublicRedirect(
+  cardCode: string,
+  onUpdate: (redirect: PublicRedirect | null) => void,
+  onError?: (err: unknown) => void
+): () => void {
+  const code = normalizeCardCode(cardCode);
+  if (!code || code.length < 4) return () => {};
+  return onSnapshot(
+    doc(db, 'public_redirects', code),
+    (snap) => {
+      if (!snap.exists()) {
+        onUpdate(null);
+        return;
+      }
+      onUpdate(snap.data() as PublicRedirect);
+    },
+    (err) => {
+      if (onError) onError(err);
+    }
+  );
+}
+
 export async function recordPublicScanNonBlocking(
   card: PublicRedirect,
   _sourceParam: string | null
@@ -439,7 +463,8 @@ export async function completeCardActivation(params: {
       const cmdRef = doc(db, 'owner_commands', actionId);
       const vaultRef = doc(db, 'owner_vaults', credentialHash);
       const emailKeyRef = doc(db, 'owner_email_keys', emailKey);
-      const historyRef = doc(db, 'destination_history', generateActionId('dh'));
+      const historyEntryId = generateActionId('dh');
+      const historyRef = doc(db, 'destination_history', historyEntryId);
       const auditRef = doc(db, 'audit_logs', generateActionId('log'));
 
       const cardSnap = await tx.get(cardRef);
@@ -537,6 +562,11 @@ export async function completeCardActivation(params: {
           ]
         : undefined;
 
+      const historyChannelId =
+        lock.historyChannelId && /^[a-f0-9]{64}$/.test(lock.historyChannelId)
+          ? lock.historyChannelId
+          : undefined;
+
       resultVault = {
         vaultId: credentialHash,
         cardCode: code,
@@ -547,6 +577,7 @@ export async function completeCardActivation(params: {
         destinationType: destType,
         recoveryEmailMasked: recoveryMasked,
         history: [{ previous: '', next: urlCheck.normalizedUrl, changedAt: now }],
+        ...(historyChannelId ? { historyChannelId } : {}),
         ...(initialProfiles
           ? {
               profiles: initialProfiles,
@@ -573,15 +604,23 @@ export async function completeCardActivation(params: {
         updatedAt: now,
       } satisfies OwnerEmailKeyRecord);
 
-      tx.set(historyRef, {
+      const activationHistoryPayload: DestinationHistoryEntry = {
         cardCode: code,
         previousDestination: '',
         newDestination: urlCheck.normalizedUrl,
         changedByType: 'owner',
-        changedById: 'owner',
+        changedById: code,
         actionId,
+        actionType: 'card_activated',
         changedAt: now,
-      });
+      };
+      tx.set(historyRef, activationHistoryPayload);
+      if (historyChannelId) {
+        tx.set(
+          doc(db, 'destination_history_channels', historyChannelId, 'entries', historyEntryId),
+          activationHistoryPayload
+        );
+      }
 
       tx.set(auditRef, {
         actorType: 'owner',
@@ -739,6 +778,51 @@ export async function loginOwnerByEmail(
   }
 }
 
+export async function restoreOwnerSessionFromRefs(params: {
+  ownerEmail: string;
+  emailKey: string;
+  cardRefs: Array<{ cardCode: string; credentialHash: string }>;
+}): Promise<
+  Array<{
+    cardCode: string;
+    credentialHash: string;
+    vault: OwnerVault;
+    redirect: PublicRedirect;
+  }>
+> {
+  const emailKeySnap = await getDoc(doc(db, 'owner_email_keys', params.emailKey)).catch(() => null);
+  const refs = emailKeySnap?.exists()
+    ? ((emailKeySnap.data() as OwnerEmailKeyRecord).cardEntries || []).slice(0, 50)
+    : params.cardRefs.slice(0, 50);
+
+  const results = await Promise.all(
+    refs.map(async (entry) => {
+      const code = normalizeCardCode(entry.cardCode);
+      if (!code || !/^[a-f0-9]{64}$/.test(entry.credentialHash)) return null;
+      const [vaultSnap, redirectSnap] = await Promise.all([
+        getDoc(doc(db, 'owner_vaults', entry.credentialHash)).catch(() => null),
+        getDoc(doc(db, 'public_redirects', code)).catch(() => null),
+      ]);
+      if (!vaultSnap?.exists() || !redirectSnap?.exists()) return null;
+      const vault = vaultSnap.data() as OwnerVault;
+      const redirect = redirectSnap.data() as PublicRedirect;
+      if (vault.cardCode !== code || redirect.cardStatus === 'unactivated') return null;
+      return { cardCode: code, credentialHash: entry.credentialHash, vault, redirect };
+    })
+  );
+
+  return results.filter(
+    (
+      item
+    ): item is {
+      cardCode: string;
+      credentialHash: string;
+      vault: OwnerVault;
+      redirect: PublicRedirect;
+    } => Boolean(item)
+  );
+}
+
 export async function updateOwnerDestination(params: {
   cardCode: string;
   credentialHash: string;
@@ -762,7 +846,8 @@ export async function updateOwnerDestination(params: {
       const cardRef = doc(db, 'public_redirects', code);
       const vaultRef = doc(db, 'owner_vaults', params.credentialHash);
       const cmdRef = doc(db, 'owner_commands', actionId);
-      const historyRef = doc(db, 'destination_history', generateActionId('dh'));
+      const historyEntryId = generateActionId('dh');
+      const historyRef = doc(db, 'destination_history', historyEntryId);
       const auditRef = doc(db, 'audit_logs', generateActionId('log'));
 
       const cardSnap = await tx.get(cardRef);
@@ -817,15 +902,23 @@ export async function updateOwnerDestination(params: {
         updatedAt: now,
       });
 
-      tx.set(historyRef, {
+      const updateHistoryPayload: DestinationHistoryEntry = {
         cardCode: code,
         previousDestination: prevDest,
         newDestination: urlCheck.normalizedUrl,
         changedByType: 'owner',
         changedById: code,
         actionId,
+        actionType: 'destination_updated',
         changedAt: now,
-      });
+      };
+      tx.set(historyRef, updateHistoryPayload);
+      if (vault.historyChannelId && /^[a-f0-9]{64}$/.test(vault.historyChannelId)) {
+        tx.set(
+          doc(db, 'destination_history_channels', vault.historyChannelId, 'entries', historyEntryId),
+          updateHistoryPayload
+        );
+      }
 
       tx.set(auditRef, {
         actorType: 'owner',
@@ -934,6 +1027,8 @@ export async function saveOwnerProfiles(params: {
       const profileRef = doc(db, 'public_profiles', code);
       const vaultRef = doc(db, 'owner_vaults', params.credentialHash);
       const cmdRef = doc(db, 'owner_commands', actionId);
+      const historyEntryId = generateActionId('dh');
+      const historyRef = doc(db, 'destination_history', historyEntryId);
       const auditRef = doc(db, 'audit_logs', generateActionId('log'));
 
       const cardSnap = await tx.get(cardRef);
@@ -988,12 +1083,29 @@ export async function saveOwnerProfiles(params: {
         updatedAt: now,
       });
 
+      const prevDest = card.destinationUrl || '';
+      const didSwitchOrChangeTarget =
+        activeProfile.id !== vault.activeProfileId ||
+        activeProfile.mode !== card.activeProfileMode ||
+        activeDestUrl !== prevDest;
+      const nextHistory = didSwitchOrChangeTarget
+        ? [
+            {
+              previous: prevDest,
+              next: activeDestUrl || `Smart Card: ${activeProfile.profileLabel}`,
+              changedAt: now,
+            },
+            ...(vault.history || []),
+          ].slice(0, 20)
+        : vault.history || [];
+
       updatedVault = {
         ...vault,
         profiles: normalizedProfiles,
         activeProfileId: activeProfile.id,
         destinationUrl: activeDestUrl,
         destinationType: activeDestType,
+        history: nextHistory,
         lastDestinationUpdateAt: now,
         updatedAt: now,
       };
@@ -1002,9 +1114,38 @@ export async function saveOwnerProfiles(params: {
         activeProfileId: activeProfile.id,
         destinationUrl: activeDestUrl,
         destinationType: activeDestType,
+        history: nextHistory,
         lastDestinationUpdateAt: now,
         updatedAt: now,
       });
+
+      if (didSwitchOrChangeTarget) {
+        const profileHistoryPayload: DestinationHistoryEntry = {
+          cardCode: code,
+          previousDestination: prevDest,
+          newDestination: activeDestUrl,
+          changedByType: 'owner',
+          changedById: code,
+          actionId,
+          actionType:
+            activeProfile.id !== vault.activeProfileId ? 'profile_switched' : 'profile_updated',
+          profileLabel: activeProfile.profileLabel.slice(0, 60),
+          changedAt: now,
+        };
+        tx.set(historyRef, profileHistoryPayload);
+        if (vault.historyChannelId && /^[a-f0-9]{64}$/.test(vault.historyChannelId)) {
+          tx.set(
+            doc(
+              db,
+              'destination_history_channels',
+              vault.historyChannelId,
+              'entries',
+              historyEntryId
+            ),
+            profileHistoryPayload
+          );
+        }
+      }
 
       tx.set(auditRef, {
         actorType: 'owner',
@@ -1401,6 +1542,7 @@ export async function createBatchWithProducts(
       const adminActionId = queueAdminCommand(wb, 'batch_created');
 
       for (const item of slice) {
+        const historyChannelId = generateHistoryChannelId();
         wb.set(adminDoc('cards', item.cardCode), {
           cardCode: item.cardCode,
           batchId,
@@ -1415,6 +1557,7 @@ export async function createBatchWithProducts(
           nfcStatus: 'not_programmed',
           keyIssuedAt: now,
           keyReplacedCount: 0,
+          historyChannelId,
           createdAt: now,
           updatedAt: now,
         } satisfies CardRecord);
@@ -1439,6 +1582,7 @@ export async function createBatchWithProducts(
           keyHint: item.keyHint,
           createdBy: actorUid,
           createdAt: now,
+          historyChannelId,
           adminActionId,
         };
         wb.set(doc(db, 'activation_locks', item.keyHash), lockData);
@@ -1599,6 +1743,12 @@ export async function adminUpdateProductDestination(
   const now = new Date().toISOString();
   const destType = detectDestinationType(urlCheck.normalizedUrl);
 
+  const cardSnap = await getDoc(adminDoc('cards', code));
+  const historyChannelId = cardSnap.exists()
+    ? (cardSnap.data() as CardRecord).historyChannelId
+    : undefined;
+
+  const historyEntryId = generateActionId('dh');
   const wb = writeBatch(db);
   const adminActionId = queueAdminCommand(wb, 'admin_destination_updated');
   wb.update(doc(db, 'public_redirects', code), {
@@ -1608,14 +1758,23 @@ export async function adminUpdateProductDestination(
     lastActionId: adminActionId,
     updatedAt: now,
   });
-  wb.set(adminDoc('destination_history', generateActionId('dh')), {
+  const historyPayload: DestinationHistoryEntry = {
     cardCode: code,
     previousDestination,
     newDestination: urlCheck.normalizedUrl,
     changedByType: 'admin',
     changedById: actorUid,
+    actionId: adminActionId,
+    actionType: 'admin_destination_updated',
     changedAt: now,
-  });
+  };
+  wb.set(adminDoc('destination_history', historyEntryId), historyPayload);
+  if (historyChannelId && /^[a-f0-9]{64}$/.test(historyChannelId)) {
+    wb.set(
+      doc(db, 'destination_history_channels', historyChannelId, 'entries', historyEntryId),
+      historyPayload
+    );
+  }
   wb.set(adminDoc('audit_logs', generateActionId('log')), {
     actorType: 'admin',
     actorId: actorUid,
@@ -1711,6 +1870,13 @@ export async function adminReplaceActivationKey(
       });
     }
   }
+  const cardSnap = await getDoc(adminDoc('cards', code));
+  const existingCard = cardSnap.exists() ? (cardSnap.data() as CardRecord) : undefined;
+  const historyChannelId =
+    existingCard?.historyChannelId && /^[a-f0-9]{64}$/.test(existingCard.historyChannelId)
+      ? existingCard.historyChannelId
+      : generateHistoryChannelId();
+
   const newLock: ActivationLock = {
     keyHash: newKeyHash,
     cardCode: code,
@@ -1719,16 +1885,17 @@ export async function adminReplaceActivationKey(
     keyHint,
     createdBy: actorUid,
     createdAt: now,
+    historyChannelId,
     adminActionId,
   };
   wb.set(doc(db, 'activation_locks', newKeyHash), newLock);
   wb.set(adminDoc('activation_locks', newKeyHash), newLock);
 
-  const cardSnap = await getDoc(adminDoc('cards', code));
-  const currentCount = cardSnap.exists() ? ((cardSnap.data() as CardRecord).keyReplacedCount ?? 0) : 0;
+  const currentCount = existingCard?.keyReplacedCount ?? 0;
   wb.update(adminDoc('cards', code), {
     keyIssuedAt: now,
     keyReplacedCount: currentCount + 1,
+    historyChannelId,
     updatedAt: now,
   });
 
@@ -1785,10 +1952,18 @@ export async function adminResetCustomerAccess(
     lastActionId: adminActionId,
     updatedAt: now,
   });
+  const cardSnap = await getDoc(adminDoc('cards', code));
+  const existingCard = cardSnap.exists() ? (cardSnap.data() as CardRecord) : undefined;
+  const historyChannelId =
+    existingCard?.historyChannelId && /^[a-f0-9]{64}$/.test(existingCard.historyChannelId)
+      ? existingCard.historyChannelId
+      : generateHistoryChannelId();
+
   wb.update(adminDoc('cards', code), {
     customerId: '',
     customerName: '',
     keyIssuedAt: now,
+    historyChannelId,
     updatedAt: now,
   });
   const newLock: ActivationLock = {
@@ -1799,6 +1974,7 @@ export async function adminResetCustomerAccess(
     keyHint,
     createdBy: actorUid,
     createdAt: now,
+    historyChannelId,
     adminActionId,
   };
   wb.set(doc(db, 'activation_locks', newKeyHash), newLock);
@@ -2021,18 +2197,96 @@ export async function listScanEvents(_maxCount = 500): Promise<ScanEvent[]> {
   return [];
 }
 
-export async function listDestinationHistory(cardCode?: string): Promise<DestinationHistoryEntry[]> {
+export async function listDestinationHistory(
+  cardCode?: string,
+  historyChannelId?: string
+): Promise<DestinationHistoryEntry[]> {
   try {
     const q = cardCode
       ? query(adminCol('destination_history'), where('cardCode', '==', normalizeCardCode(cardCode)), limit(100))
       : query(adminCol('destination_history'), orderBy('changedAt', 'desc'), limit(150));
     const snap = await getDocs(q);
-    return snap.docs
-      .map((d) => ({ id: d.id, ...(d.data() as DestinationHistoryEntry) }))
-      .sort((a, b) => b.changedAt.localeCompare(a.changedAt));
+    const merged = new Map<string, DestinationHistoryEntry>();
+    for (const d of snap.docs) {
+      const entry = { id: d.id, ...(d.data() as DestinationHistoryEntry) };
+      merged.set(entry.actionId ? `${entry.actionId}:${entry.newDestination}` : d.id, entry);
+    }
+
+    if (historyChannelId && /^[a-f0-9]{64}$/.test(historyChannelId)) {
+      const chSnap = await getDocs(
+        query(
+          collection(db, 'destination_history_channels', historyChannelId, 'entries'),
+          orderBy('changedAt', 'desc'),
+          limit(100)
+        )
+      ).catch(() => null);
+      if (chSnap) {
+        for (const d of chSnap.docs) {
+          const entry = { id: d.id, ...(d.data() as DestinationHistoryEntry) };
+          merged.set(entry.actionId ? `${entry.actionId}:${entry.newDestination}` : d.id, entry);
+        }
+      }
+    }
+
+    return Array.from(merged.values()).sort((a, b) => b.changedAt.localeCompare(a.changedAt));
   } catch (error) {
     handleFirestoreError(error, OperationType.LIST, 'destination_history');
   }
+}
+
+export function subscribeDestinationHistoryForCard(
+  cardCode: string,
+  historyChannelId: string | undefined,
+  onUpdate: (entries: DestinationHistoryEntry[]) => void,
+  onError?: (err: unknown) => void
+): () => void {
+  const code = normalizeCardCode(cardCode);
+  let adminEntries: DestinationHistoryEntry[] = [];
+  let channelEntries: DestinationHistoryEntry[] = [];
+
+  const emitMerged = () => {
+    const map = new Map<string, DestinationHistoryEntry>();
+    for (const entry of [...adminEntries, ...channelEntries]) {
+      const key = entry.actionId ? `${entry.actionId}:${entry.newDestination}` : entry.id || `${entry.changedAt}:${entry.newDestination}`;
+      if (!map.has(key)) map.set(key, entry);
+    }
+    const sorted = Array.from(map.values()).sort((a, b) => b.changedAt.localeCompare(a.changedAt));
+    onUpdate(sorted);
+  };
+
+  const unsubAdmin = onSnapshot(
+    query(adminCol('destination_history'), where('cardCode', '==', code), limit(100)),
+    (snap) => {
+      adminEntries = snap.docs.map((d) => ({ id: d.id, ...(d.data() as DestinationHistoryEntry) }));
+      emitMerged();
+    },
+    (err) => {
+      if (onError) onError(err);
+    }
+  );
+
+  let unsubChannel: () => void = () => {};
+  if (historyChannelId && /^[a-f0-9]{64}$/.test(historyChannelId)) {
+    unsubChannel = onSnapshot(
+      query(
+        collection(db, 'destination_history_channels', historyChannelId, 'entries'),
+        orderBy('changedAt', 'desc'),
+        limit(100)
+      ),
+      (snap) => {
+        channelEntries = snap.docs.map((d) => ({ id: d.id, ...(d.data() as DestinationHistoryEntry) }));
+        emitMerged();
+      },
+      (err) => {
+        if (onError) onError(err);
+      }
+    );
+  }
+
+  return () => {
+    unsubAdmin();
+    unsubChannel();
+  };
 }
 
 export async function listAuditLogs(cardCode?: string): Promise<AuditLogEntry[]> {
